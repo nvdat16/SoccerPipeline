@@ -1,0 +1,104 @@
+{
+  "source": "../video1.mp4",
+  "start_frame": 3400,
+  "run_args": [
+    "--det-model",
+    "best.pt"
+  ],
+  "device": "mps",
+  "machine": "arm64 macOS-27.0-arm64-arm-64bit",
+  "import_s": 2.82,
+  "init_s": 1.25,
+  "warmup_s": 1.12,
+  "cold": {
+    "wall_s": 3.345,
+    "analyse_s": 3.177,
+    "post_s": 0.007,
+    "render_s": 0.161,
+    "groups": {
+      "detect+track": 1.826,
+      "legibility": 0.681,
+      "pose": 0.402,
+      "PARSeq": 0.13,
+      "team": 0.018,
+      "decode": 0.035,
+      "render + encode": 0.161
+    },
+    "frames": 25
+  },
+  "warm": [
+    {
+      "video_s": 1.0,
+      "frames": 25,
+      "wall_s_runs": [
+        2.196,
+        2.247
+      ],
+      "wall_s": 2.221,
+      "analyse_s": 2.108,
+      "post_s": 0.005,
+      "render_s": 0.134,
+      "groups": {
+        "detect+track": 1.361,
+        "legibility": 0.374,
+        "pose": 0.059,
+        "PARSeq": 0.083,
+        "team": 0.016,
+        "decode": 0.029,
+        "render + encode": 0.134
+      },
+      "x_realtime": 2.22,
+      "fps": 11.26,
+      "one_shot_s": 7.4
+    },
+    {
+      "video_s": 5.0,
+      "frames": 125,
+      "wall_s_runs": [
+        12.415,
+        12.392
+      ],
+      "wall_s": 12.403,
+      "analyse_s": 11.781,
+      "post_s": 0.012,
+      "render_s": 0.622,
+      "groups": {
+        "detect+track": 6.336,
+        "legibility": 4.151,
+        "pose": 0.059,
+        "PARSeq": 0.823,
+        "team": 0.088,
+        "decode": 0.138,
+        "render + encode": 0.622
+      },
+      "x_realtime": 2.48,
+      "fps": 10.08,
+      "one_shot_s": 17.6
+    },
+    {
+      "video_s": 10.0,
+      "frames": 250,
+      "wall_s_runs": [
+        23.261,
+        22.769
+      ],
+      "wall_s": 23.015,
+      "analyse_s": 21.949,
+      "post_s": 0.017,
+      "render_s": 1.295,
+      "groups": {
+        "detect+track": 12.767,
+        "legibility": 6.484,
+        "pose": 0.065,
+        "PARSeq": 1.836,
+        "team": 0.171,
+        "decode": 0.281,
+        "render + encode": 1.295
+      },
+      "x_realtime": 2.3,
+      "fps": 10.86,
+      "one_shot_s": 28.2
+    }
+  ],
+  "ffmpeg": false
+}

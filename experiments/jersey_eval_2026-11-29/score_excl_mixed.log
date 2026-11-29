@@ -1,0 +1,14 @@
+Nhãn: 100/100 track ({'unknown': 55, 'number': 45}) -> 5677 detection có nhãn số, 0 detection 'không phải cầu thủ' | tham chiếu outputs/video1_hybrid/video1
+
+| Lần chạy | Precision | Recall | Đúng | Sai | Không số | Mất box | Track đúng / sai / không số | Gán số cho không-phải-cầu-thủ |
+|---|---|---|---|---|---|---|---|---|
+| video1_old | **66.8%** | **51.9%** | 2945 | 1462 | 822 | 448 | 22 / 9 / 14 | — (0/0) |
+| video1_best | **63.9%** | **56.1%** | 3184 | 1797 | 696 | 0 | 22 / 13 / 10 | — (0/0) |
+| video1_hybrid | **66.8%** | **58.8%** | 3340 | 1662 | 675 | 0 | 24 / 12 / 9 | — (0/0) |
+
+Theo nhóm (precision / recall, n = số detection):
+
+| Nhóm | video1_old | video1_best | video1_hybrid |
+|---|---|---|---|
+| box: 80-150px | 74.4% / 66.3% (n=3962) | 72.9% / 70.3% (n=3962) | 72.9% / 70.3% (n=3962) |
+| box: <80px | 34.3% / 22.1% (n=1278) | 35.5% / 25.6% (n=1278) | 35.5% / 25.6% (n=1278) |

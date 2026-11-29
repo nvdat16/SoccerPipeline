@@ -33,7 +33,7 @@ Kết quả theo từng detection (frame, track): player_id, số áo, nguồn
   'linked'    = số được truyền qua chuỗi nối, đường tới 1 đoạn tự đọc không đi qua lần gặp nào;
   'uncertain' = chỉ có được số nhờ nối qua 1 lần gặp đồng đội KHÔNG phân định rõ (hoặc là đoạn E) -> có thể nhầm.
 """
-from collections import defaultdict
+from collections import Counter, defaultdict
 
 import numpy as np
 
@@ -126,6 +126,8 @@ class IdentityLinker:
         self.reid_frames = getattr(cfg, "REID_FRAMES", 10)
         self.voter_kw = voter_kw
         self.emb = None                   # (frame, track) -> embedding ngoại hình (L2), từ run(..., emb=)
+        self.ball_risky = getattr(cfg, "BALL_LINK_RISKY", False)   # True -> số truyền qua nối bóng = 'uncertain'
+        self.ball_links = []
 
     # ------------------------------------------------------------------ 1. đoạn
     def _encounters(self, t, frames, positions, by_frame, team_of):
@@ -423,10 +425,12 @@ class IdentityLinker:
         return [(al[i], bl[j], float(C[i, j]), self._ccost[(al[i], bl[j])][1]) for i, j in zip(r, c) if C[i, j] < big]
 
     # ------------------------------------------------------------------ 3-4. ghép + định danh
-    def run(self, dets, positions, team_of, roles, reads, emb=None):
+    def run(self, dets, positions, team_of, roles, reads, emb=None, bridges=None):
         """dets: [(frame, track)], positions: {(frame, track): (x, y)} (m), team_of: {(frame, track): đội},
         roles: {track: role}, reads: [(frame, track, label, prob)],
-        emb: {(frame, track): embedding re-ID} (tuỳ chọn) -> phân định cặp nối trong đám đông."""
+        emb: {(frame, track): embedding re-ID} (tuỳ chọn) -> phân định cặp nối trong đám đông,
+        bridges: [(track_a, frame_a, track_b, frame_b, info)] nối qua cắt cảnh nhờ người giữ bóng (pipeline/ball.py);
+                 áp dụng TRƯỚC khi ghép theo chuyển động, vẫn qua kiểm tra số áo mâu thuẫn + cannot-link."""
         self.emb = emb or None
         self._emb_frames = {}
         if self.emb:
@@ -556,6 +560,31 @@ class IdentityLinker:
                 d = "relink_same_number" if same else "relink"
                 if link(a, b, c, not same, d):
                     self.enc_decisions[d] += 1
+
+        # 2-ball. nối qua cắt cảnh nhờ người giữ bóng trước / sau khi cắt (close-up không có vị trí -> chỉ có cách này)
+        self.ball_links = []
+        n_ball = Counter()
+        for ta, fa, tb, fb, info in bridges or ():
+            sa, sb = where.get((fa, ta)), where.get((fb, tb))
+            if sa is None or sb is None or sa.kind != "normal" or sb.kind != "normal":
+                n_ball["no_segment"] += 1
+                continue
+            if sb.frames[0] <= sa.frames[-1]:
+                n_ball["not_ordered"] += 1
+                continue
+            if sa.idx in succ or sb.idx in pred:
+                n_ball["already_linked"] += 1
+                continue
+            self._geo[(sa.idx, sb.idx)] = (round((sb.frames[0] - sa.frames[-1]) / self.fps, 2), None, None, None,
+                                           None, False)
+            before = (n_conflict, n_overlap)
+            if link(sa.idx, sb.idx, 0.0, self.ball_risky, "ball"):
+                n_ball["linked"] += 1
+                self.ball_links.append({"from_track": ta, "from_frame": sa.frames[-1], "to_track": tb,
+                                        "to_frame": sb.frames[0], **info})
+            else:
+                n_ball["number_conflict" if n_conflict > before[0] else
+                       "same_frame" if n_overlap > before[1] else "rejected"] += 1
 
         # 2b. các cặp còn lại: ghép toàn cục (mặc định) hoặc tham lam theo chi phí, bỏ cặp mập mờ
         if self.solver == "global":
@@ -687,7 +716,8 @@ class IdentityLinker:
                  "players_with_number": len(numbered),
                  "dets_read": sum(1 for v in out.values() if v[2] == "read"),
                  "dets_linked": sum(1 for v in out.values() if v[2] == "linked"),
-                 "dets_total": len(out), "dup_frame_ids": dup}
+                 "dets_total": len(out), "dup_frame_ids": dup,
+                 "ball_bridges": dict(n_ball), "links_ball": n_ball.get("linked", 0)}
         for p in players.values():
             p["tracks"] = sorted(p["tracks"])
         return out, players, stats

@@ -20,3 +20,7 @@ yolo26s-pose.pt
 # video input (nặng, không commit)
 /*.mp4
 /*.mkv
+
+# benchmark / thí nghiệm: clip cắt ra và output render (nặng, tạo lại được) — chỉ commit RESULTS.md, json, log
+experiments/**/clips/
+experiments/**/runs/

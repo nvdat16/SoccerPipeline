@@ -355,6 +355,20 @@ SoccerNet Re-ID).
 Video độ phân giải cao hơn (1080p, camera rộng hơn) có thể cho kết quả khác: chạy `far_report --video` trước khi
 quyết định bật `--tile`.
 
+## Đánh giá số áo bằng nhãn thật
+Độ phủ (bao nhiêu % detection có số) không cho biết số đó đúng hay sai. Gán nhãn tay một tập track rồi chấm:
+```bash
+# 1) chọn 100 track từ 1 lần chạy tham chiếu (40% đã có số, 40% box to nhưng chưa có số, 20% ngẫu nhiên), cắt 8 crop/track
+python tools/label_jerseys.py prepare outputs/video1_hybrid/video1 --video ../video1.mp4 --out eval/video1
+# 2) gán nhãn ở http://localhost:8765 (gõ số + Enter; U = không xác định; N = không phải cầu thủ;
+#    bấm crop = người khác). Nhãn lưu ngay vào eval/video1/labels.json, có thể dừng và gán tiếp sau
+python tools/label_jerseys.py serve eval/video1
+# 3) chấm nhiều lần chạy cùng lúc (box ghép với track tham chiếu theo IoU cùng frame)
+python tools/score_jerseys.py eval/video1 outputs/video1_old/video1 outputs/video1_best/video1 outputs/video1_hybrid/video1
+```
+Trang gán nhãn không hiện số pipeline đọc ra, để người gán không bị dẫn dắt. Tập track chọn từ một lần chạy, nên
+nhóm "box to chưa có số" đo bỏ sót của lần chạy đó; các lần chạy khác được chấm trên cùng các box.
+
 ## Output (`outputs/<tên video>/`)
 - `<tên>_jersey.mp4`: bbox màu đội kèm `A #số` / `B idN` (`*` sau số = số có nhờ nối, `?` = không chắc). Track chưa rõ đội: xanh nếu
   có số, xám nếu chưa.
@@ -381,6 +395,10 @@ tools/diagnose.py       # chẩn đoán từng bước trên mọi cầu thủ
 tools/far_report.py     # đo tracking/định danh theo kích thước box, lần gặp đồng đội, recall box nhỏ (tile)
 tools/relink.py         # chạy lại bước định danh từ CSV (không GPU) để thử tham số
 tools/link_bench.py     # benchmark bước nối có đáp án: cắt nhân tạo track dài, đếm nối lại đúng / sai
+tools/benchmark.py      # đo TỐC ĐỘ toàn pipeline trên đoạn 1 s / 5 s / 10 s (không đo độ đúng)
+tools/label_jerseys.py  # trang gán nhãn số áo thật (prepare + serve, http://localhost:8765) -> eval/<video>/labels.json
+tools/score_jerseys.py  # chấm số áo của nhiều lần chạy so với nhãn: precision / recall, theo cỡ box, lỗi sai nặng nhất
+eval/                   # tập đánh giá: manifest.json (track đã chọn), crops/, labels.json
 trackers/               # cấu hình tracker (bytetrack_soccer.yaml mặc định, botsort_soccer.yaml thêm GMC)
 yolo26s-soccer.pt       # detector bóng đá (0 ball, 1 goalkeeper, 2 player, 3 referee), xem "Detector & dataset"
 config.py               # đường dẫn weights, ngưỡng mặc định

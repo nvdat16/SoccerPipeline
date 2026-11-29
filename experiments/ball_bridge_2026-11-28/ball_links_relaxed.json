@@ -1,0 +1,36 @@
+[
+ {
+  "from_track": 64,
+  "from_frame": 340,
+  "to_track": 90,
+  "to_frame": 341,
+  "shot_from": 5,
+  "shot_to": 6,
+  "hold_frames": [
+   2,
+   27
+  ],
+  "team": [
+   0,
+   0
+  ],
+  "cut_frame": 341
+ },
+ {
+  "from_track": 261,
+  "from_frame": 1386,
+  "to_track": 262,
+  "to_frame": 1387,
+  "shot_from": 12,
+  "shot_to": 13,
+  "hold_frames": [
+   2,
+   11
+  ],
+  "team": [
+   -1,
+   -1
+  ],
+  "cut_frame": 1387
+ }
+]

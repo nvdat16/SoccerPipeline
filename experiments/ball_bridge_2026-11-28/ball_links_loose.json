@@ -1,0 +1,138 @@
+[
+ {
+  "from_track": 56,
+  "from_frame": 320,
+  "to_track": 61,
+  "to_frame": 323,
+  "shot_from": 3,
+  "shot_to": 4,
+  "hold_frames": [
+   3,
+   1
+  ],
+  "team": [
+   0,
+   -1
+  ],
+  "cut_frame": 321
+ },
+ {
+  "from_track": 61,
+  "from_frame": 330,
+  "to_track": 64,
+  "to_frame": 336,
+  "shot_from": 4,
+  "shot_to": 5,
+  "hold_frames": [
+   1,
+   2
+  ],
+  "team": [
+   -1,
+   0
+  ],
+  "cut_frame": 331
+ },
+ {
+  "from_track": 224,
+  "from_frame": 1202,
+  "to_track": 258,
+  "to_frame": 1203,
+  "shot_from": 9,
+  "shot_to": 10,
+  "hold_frames": [
+   4,
+   1
+  ],
+  "team": [
+   0,
+   0
+  ],
+  "cut_frame": 1203
+ },
+ {
+  "from_track": 258,
+  "from_frame": 1237,
+  "to_track": 260,
+  "to_frame": 1238,
+  "shot_from": 10,
+  "shot_to": 11,
+  "hold_frames": [
+   1,
+   14
+  ],
+  "team": [
+   0,
+   -1
+  ],
+  "cut_frame": 1238
+ },
+ {
+  "from_track": 260,
+  "from_frame": 1374,
+  "to_track": 261,
+  "to_frame": 1375,
+  "shot_from": 11,
+  "shot_to": 12,
+  "hold_frames": [
+   2,
+   2
+  ],
+  "team": [
+   -1,
+   -1
+  ],
+  "cut_frame": 1375
+ },
+ {
+  "from_track": 261,
+  "from_frame": 1386,
+  "to_track": 262,
+  "to_frame": 1387,
+  "shot_from": 12,
+  "shot_to": 13,
+  "hold_frames": [
+   2,
+   11
+  ],
+  "team": [
+   -1,
+   -1
+  ],
+  "cut_frame": 1387
+ },
+ {
+  "from_track": 262,
+  "from_frame": 1413,
+  "to_track": 263,
+  "to_frame": 1414,
+  "shot_from": 13,
+  "shot_to": 14,
+  "hold_frames": [
+   11,
+   1
+  ],
+  "team": [
+   -1,
+   0
+  ],
+  "cut_frame": 1414
+ },
+ {
+  "from_track": 263,
+  "from_frame": 1423,
+  "to_track": 268,
+  "to_frame": 1424,
+  "shot_from": 14,
+  "shot_to": 15,
+  "hold_frames": [
+   1,
+   1
+  ],
+  "team": [
+   0,
+   -1
+  ],
+  "cut_frame": 1424
+ }
+]

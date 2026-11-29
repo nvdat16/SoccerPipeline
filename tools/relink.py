@@ -19,6 +19,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import config  # noqa: E402
+from pipeline.ball import bridges as ball_bridges  # noqa: E402
 from pipeline.identity import IdentityLinker  # noqa: E402
 
 
@@ -75,6 +76,8 @@ def main():
     ap.add_argument("--enc-split", action=argparse.BooleanOptionalAction, default=config.ENC_SPLIT)
     ap.add_argument("--sum-th", type=float, default=config.SUM_THRESHOLD)
     ap.add_argument("--set", nargs="*", default=[], metavar="KEY=VALUE", help="override hằng số trong config.py")
+    ap.add_argument("--ball", action=argparse.BooleanOptionalAction, default=False,
+                    help="nối qua cắt cảnh bằng người giữ bóng (cần <run_dir>/ball.csv của run.py --ball)")
     ap.add_argument("--emb", default=None, help="file .npz embedding re-ID (tools/reid_bench.py embed) -> linker dùng re-ID")
     a = ap.parse_args()
 
@@ -93,7 +96,22 @@ def main():
         import numpy as np
         z = np.load(a.emb)
         emb = {(int(f), int(t)): e for f, t, e in zip(z["frame"], z["track"], z["emb"])}
-    ident, players, stats = linker.run(d["dets"], d["positions"], d["team_of"], d["roles"], reads, emb=emb)
+    br = None
+    if a.ball:
+        ball = {}
+        with open(run / "ball.csv") as f:
+            for r in csv.DictReader(f):
+                ball[int(r["frame"])] = (float(r["cx"]), float(r["cy"]), float(r["w"]), float(r["conf"]))
+        rbf = defaultdict(list)
+        shot_of = {}
+        for r in det_rows:
+            fr = int(r["frame"])
+            rbf[fr].append((int(r["track_id"]), *(float(r[c]) for c in ("x1", "y1", "x2", "y2"))))
+            shot_of[fr] = int(r["shot_id"])
+        br, bstats, _ = ball_bridges(rbf, ball, shot_of, meta["frame_size"][1], d["roles"], d["team_of"], fps, cfg)
+        print("ball:", bstats)
+    ident, players, stats = linker.run(d["dets"], d["positions"], d["team_of"], d["roles"], reads, emb=emb,
+                                       bridges=br)
 
     def patch(rows, header, path):
         with open(path, "w", newline="") as f:
@@ -112,9 +130,11 @@ def main():
         w = csv.writer(f)
         w.writerow(["frame", "track_id", "label", "prob"])
         w.writerows(reads)
-    meta = {**meta, "link": stats, "players": players, "relink": {"enc_split": a.enc_split, "set": a.set, "emb": a.emb}}
+    meta = {**meta, "link": stats, "players": players, "relink": {"enc_split": a.enc_split, "set": a.set, "emb": a.emb, "ball": a.ball}}
     (out / "tracks.json").write_text(json.dumps(meta, indent=2))
     (out / "links.json").write_text(json.dumps(linker.links, indent=1))
+    if a.ball:
+        (out / "ball_links.json").write_text(json.dumps(linker.ball_links, indent=1))
 
     n = max(stats["dets_total"], 1)
     print(f"[{run}] enc_split={a.enc_split} {' '.join(a.set)}" + (f" emb={Path(a.emb).name}" if a.emb else ""))
@@ -127,6 +147,9 @@ def main():
     print(f"  detection có số: tự đọc {100 * stats['dets_read'] / n:.1f}% + nhờ nối {100 * stats['dets_linked'] / n:.1f}%"
           f" + không chắc {100 * stats['dets_uncertain'] / n:.1f}% | {stats['players_with_number']} cầu thủ có số | "
           f"trùng ID trong 1 frame: {stats['dup_frame_ids']} | hạ số (chồng thời gian): {stats['demoted_same_frame']}")
+    on_map = [ident[k] for k in d["positions"] if k in ident]
+    print(f"  minimap: {100 * sum(1 for v in on_map if v[1] > 0) / max(len(on_map), 1):.1f}% chấm cầu thủ có số áo "
+          f"({len(on_map)} chấm)" + (f" | nối bóng: {stats['ball_bridges']}" if a.ball else ""))
     print(f"  -> {out}")
 
 

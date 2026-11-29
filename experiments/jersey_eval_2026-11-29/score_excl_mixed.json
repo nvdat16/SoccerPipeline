@@ -1,0 +1,436 @@
+{
+ "eval_dir": "/private/tmp/claude-501/-Users-datnv-Documents-SoccerPipeline/802fbfdd-0c01-4367-b468-d32a63d3837a/scratchpad/eval_excl",
+ "labels": 100,
+ "label_status": {
+  "unknown": 55,
+  "number": 45
+ },
+ "iou": 0.5,
+ "runs": {
+  "video1_old": {
+   "det": {
+    "đúng": 2945,
+    "total": 5677,
+    "sai": 1462,
+    "mất box": 448,
+    "không số": 822
+   },
+   "tracks": {
+    "đúng": 22,
+    "sai": 9,
+    "không số": 14
+   },
+   "groups": {
+    "box: 80-150px": {
+     "đúng": 2627,
+     "total": 3962,
+     "sai": 904,
+     "mất box": 98,
+     "không số": 333
+    },
+    "nhãn: thấy số": {
+     "đúng": 2945,
+     "total": 5677,
+     "sai": 1462,
+     "mất box": 448,
+     "không số": 822
+    },
+    "nhóm chọn: numbered": {
+     "đúng": 2888,
+     "total": 5002,
+     "sai": 1462,
+     "mất box": 318,
+     "không số": 334
+    },
+    "nguồn số: read": {
+     "đúng": 2945,
+     "sai": 1462
+    },
+    "box: <80px": {
+     "đúng": 282,
+     "total": 1278,
+     "mất box": 42,
+     "không số": 414,
+     "sai": 540
+    },
+    "box: >=150px": {
+     "mất box": 308,
+     "total": 437,
+     "không số": 75,
+     "đúng": 36,
+     "sai": 18
+    },
+    "nhóm chọn: big_no_number": {
+     "mất box": 127,
+     "total": 543,
+     "không số": 359,
+     "đúng": 57
+    },
+    "nhóm chọn: random_rest": {
+     "không số": 129,
+     "total": 132,
+     "mất box": 3
+    }
+   },
+   "errors": [
+    {
+     "track": 1978,
+     "label": 11,
+     "pred": 10,
+     "n": 509
+    },
+    {
+     "track": 1507,
+     "label": 19,
+     "pred": 10,
+     "n": 190
+    },
+    {
+     "track": 2285,
+     "label": 11,
+     "pred": 17,
+     "n": 169
+    },
+    {
+     "track": 2877,
+     "label": 11,
+     "pred": 10,
+     "n": 114
+    },
+    {
+     "track": 788,
+     "label": 17,
+     "pred": 19,
+     "n": 108
+    },
+    {
+     "track": 1138,
+     "label": 4,
+     "pred": 3,
+     "n": 101
+    },
+    {
+     "track": 824,
+     "label": 18,
+     "pred": 28,
+     "n": 88
+    },
+    {
+     "track": 2621,
+     "label": 3,
+     "pred": 27,
+     "n": 88
+    },
+    {
+     "track": 1138,
+     "label": 4,
+     "pred": 27,
+     "n": 37
+    },
+    {
+     "track": 620,
+     "label": 66,
+     "pred": 62,
+     "n": 32
+    },
+    {
+     "track": 4580,
+     "label": 66,
+     "pred": 10,
+     "n": 12
+    },
+    {
+     "track": 4580,
+     "label": 66,
+     "pred": 6,
+     "n": 10
+    },
+    {
+     "track": 2621,
+     "label": 3,
+     "pred": 5,
+     "n": 2
+    },
+    {
+     "track": 3692,
+     "label": 19,
+     "pred": 27,
+     "n": 1
+    },
+    {
+     "track": 1138,
+     "label": 4,
+     "pred": 26,
+     "n": 1
+    }
+   ]
+  },
+  "video1_best": {
+   "det": {
+    "đúng": 3184,
+    "total": 5677,
+    "sai": 1797,
+    "không số": 696
+   },
+   "tracks": {
+    "đúng": 22,
+    "sai": 13,
+    "không số": 10
+   },
+   "groups": {
+    "box: 80-150px": {
+     "đúng": 2784,
+     "total": 3962,
+     "sai": 1035,
+     "không số": 143
+    },
+    "nhãn: thấy số": {
+     "đúng": 3184,
+     "total": 5677,
+     "sai": 1797,
+     "không số": 696
+    },
+    "nhóm chọn: numbered": {
+     "đúng": 3184,
+     "total": 5002,
+     "sai": 1797,
+     "không số": 21
+    },
+    "nguồn số: read": {
+     "đúng": 3184,
+     "sai": 1797
+    },
+    "box: <80px": {
+     "đúng": 327,
+     "total": 1278,
+     "không số": 357,
+     "sai": 594
+    },
+    "box: >=150px": {
+     "không số": 196,
+     "total": 437,
+     "sai": 168,
+     "đúng": 73
+    },
+    "nhóm chọn: big_no_number": {
+     "không số": 543,
+     "total": 543
+    },
+    "nhóm chọn: random_rest": {
+     "không số": 132,
+     "total": 132
+    }
+   },
+   "errors": [
+    {
+     "track": 1978,
+     "label": 11,
+     "pred": 10,
+     "n": 509
+    },
+    {
+     "track": 1507,
+     "label": 19,
+     "pred": 10,
+     "n": 198
+    },
+    {
+     "track": 1138,
+     "label": 4,
+     "pred": 27,
+     "n": 185
+    },
+    {
+     "track": 2285,
+     "label": 11,
+     "pred": 10,
+     "n": 179
+    },
+    {
+     "track": 3913,
+     "label": 20,
+     "pred": 9,
+     "n": 136
+    },
+    {
+     "track": 2877,
+     "label": 11,
+     "pred": 14,
+     "n": 119
+    },
+    {
+     "track": 788,
+     "label": 17,
+     "pred": 19,
+     "n": 108
+    },
+    {
+     "track": 4504,
+     "label": 1,
+     "pred": 23,
+     "n": 99
+    },
+    {
+     "track": 824,
+     "label": 18,
+     "pred": 28,
+     "n": 88
+    },
+    {
+     "track": 620,
+     "label": 66,
+     "pred": 62,
+     "n": 61
+    },
+    {
+     "track": 3760,
+     "label": 27,
+     "pred": 11,
+     "n": 51
+    },
+    {
+     "track": 4580,
+     "label": 66,
+     "pred": 6,
+     "n": 37
+    },
+    {
+     "track": 2862,
+     "label": 19,
+     "pred": 14,
+     "n": 27
+    }
+   ]
+  },
+  "video1_hybrid": {
+   "det": {
+    "đúng": 3340,
+    "total": 5677,
+    "sai": 1662,
+    "không số": 675
+   },
+   "tracks": {
+    "đúng": 24,
+    "sai": 12,
+    "không số": 9
+   },
+   "groups": {
+    "box: 80-150px": {
+     "đúng": 2784,
+     "total": 3962,
+     "sai": 1035,
+     "không số": 143
+    },
+    "nhãn: thấy số": {
+     "đúng": 3340,
+     "total": 5677,
+     "sai": 1662,
+     "không số": 675
+    },
+    "nhóm chọn: numbered": {
+     "đúng": 3340,
+     "total": 5002,
+     "sai": 1662
+    },
+    "nguồn số: read": {
+     "đúng": 3340,
+     "sai": 1662
+    },
+    "box: <80px": {
+     "đúng": 327,
+     "total": 1278,
+     "không số": 357,
+     "sai": 594
+    },
+    "box: >=150px": {
+     "không số": 175,
+     "total": 437,
+     "đúng": 229,
+     "sai": 33
+    },
+    "nhóm chọn: big_no_number": {
+     "không số": 543,
+     "total": 543
+    },
+    "nhóm chọn: random_rest": {
+     "không số": 132,
+     "total": 132
+    }
+   },
+   "errors": [
+    {
+     "track": 1978,
+     "label": 11,
+     "pred": 10,
+     "n": 509
+    },
+    {
+     "track": 1507,
+     "label": 19,
+     "pred": 10,
+     "n": 198
+    },
+    {
+     "track": 1138,
+     "label": 4,
+     "pred": 27,
+     "n": 185
+    },
+    {
+     "track": 2285,
+     "label": 11,
+     "pred": 10,
+     "n": 179
+    },
+    {
+     "track": 3913,
+     "label": 20,
+     "pred": 9,
+     "n": 136
+    },
+    {
+     "track": 2877,
+     "label": 11,
+     "pred": 14,
+     "n": 119
+    },
+    {
+     "track": 788,
+     "label": 17,
+     "pred": 19,
+     "n": 108
+    },
+    {
+     "track": 824,
+     "label": 18,
+     "pred": 28,
+     "n": 88
+    },
+    {
+     "track": 620,
+     "label": 66,
+     "pred": 62,
+     "n": 61
+    },
+    {
+     "track": 4580,
+     "label": 66,
+     "pred": 6,
+     "n": 37
+    },
+    {
+     "track": 2862,
+     "label": 19,
+     "pred": 14,
+     "n": 27
+    },
+    {
+     "track": 2617,
+     "label": 19,
+     "pred": 9,
+     "n": 15
+    }
+   ]
+  }
+ }
+}

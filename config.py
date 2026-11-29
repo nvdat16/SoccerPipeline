@@ -56,6 +56,9 @@ MODEL_URLS = {
 # trong file yaml). Với 0.3 (cũ) > track_low_thresh, bước ghép thứ 2 của BYTE không bao giờ nhận được box nào.
 DET_CONF = 0.1
 DET_IMGSZ = 1280                        # cầu thủ trong video broadcast khá nhỏ -> imgsz lớn
+# YOLO26 end2end không có NMS giữa các class -> 1 người có thể có box 'goalkeeper' + 'referee' chồng khít
+# (best.pt: ~2% box). Bỏ box conf thấp hơn khi IoU > ngưỡng với box người KHÁC class (pipeline/dedup.py). 0 = tắt.
+DEDUP_IOU = 0.7
 # --tile: detect thêm trên tile (vùng xa camera) để bắt cầu thủ nhỏ. Chậm hơn ~(1 + số tile) lần ở bước detect.
 # Chỉ bật khi tools/far_report.py --video cho thấy full frame bỏ sót nhiều cầu thủ nhỏ.
 TILE = False
@@ -74,10 +77,21 @@ KPT_CONF = 0.4                          # ngưỡng confidence keypoint vai/hôn
 TORSO_PADDING = 5
 # --torso-mode: 'pose' = cắt theo keypoint vai/hông (như paper), 'bbox' = cắt theo tỉ lệ bbox, không cần pose.
 # So sánh trên liver-mu.mp4 (2500 frame): bbox nhận ra 35 track vs pose 22, nhanh hơn ~5%, 0 crop mất vì thiếu keypoint.
-TORSO_MODE = "bbox"
+TORSO_MODE = "hybrid"
+# 'hybrid' (mặc định từ 2026-11-25): box nhỏ cắt theo tỉ lệ bbox; box cao >= TORSO_POSE_MIN_H hoặc chạm mép dưới frame
+# (close-up bị cắt ngang, 34% box >= 250px trên video1) cắt theo keypoint vai/hông (pipeline/torso.torso_box_closeup)
+# vì tỉ lệ bbox rơi vào mặt/vai. Box bị cắt mà không có pose -> bỏ; box nguyên vẹn -> fallback tỉ lệ bbox.
+TORSO_POSE_MIN_H = 200
+POSE_IMGSZ = 640                        # pose chỉ chạy cho cầu thủ lớn -> imgsz nhỏ là đủ
 # Tỉ lệ (x1, y1, x2, y2) của thân áo trong bbox. Đo trên 636 cầu thủ (liver-mu.mp4, yolo26s-soccer):
 # vai ~0.25, hông ~0.50 chiều cao; thân 0.34-0.66 chiều rộng (p10-p90: 0.24-0.76) -> nới rộng một chút.
 TORSO_BBOX_RATIO = (0.22, 0.20, 0.78, 0.52)
+# --leg-bypass-h: box cao >= N bỏ qua legibility, lọc bằng prob PARSeq >= STR_MIN_PROB_BYPASS. TẮT (0) vì đo trên
+# video1 (2026-11-25, box >= 250px): PARSeq "đọc" ra số với prob 0.85-1.0 trên logo Nike/EA/PL, áo mờ, áo khoác
+# BHL -> chỉ ~9/40 lần đọc prob>=0.8 là số thật. Legibility > 0.5 thì gần như toàn số thật; 0.2-0.5 phần lớn là rác.
+# Legibility loại ~94% close-up là ĐÚNG: phần lớn close-up không thấy số (mặt trước, chuyển động, logo).
+LEG_BYPASS_H = 0
+STR_MIN_PROB_BYPASS = 0.8
 MAX_READS_PER_TRACK = 60                # đủ mẫu thì ngừng đọc track đó để tiết kiệm thời gian
 
 # Gộp kết quả theo tracklet (giống helpers.find_best_prediction của repo gốc)
@@ -162,10 +176,20 @@ REID_MIN_BOX_HEIGHT = 40                # px
 # rồi quyết định lại A -> B bằng chuyển động trước lần gặp (tin tracker trừ khi có bằng chứng rõ là đã hoán ID).
 # Số áo chỉ có nhờ nối qua 1 lần gặp không phân định rõ = 'uncertain'.
 ENC_SPLIT = False                       # mặc định tắt: trên clip_3400 không thêm được lần nối đúng nào, độ phủ -1.8 điểm
-ENC_R = 1.5                             # mét
-ENC_MIN_FRAMES = 3                      # lần gặp phải kéo dài >= N frame (bỏ nhiễu phép chiếu 1-2 frame)
-ENC_GAP_FRAMES = 2                      # lấp lỗ <= N frame trong 1 lần gặp
-ENC_SWAP_MARGIN = 0.3                   # chuyển động ủng hộ hoán ID khi phương án hoán rẻ hơn "giữ ID" > N (tổng chi phí)
-ENC_MOTION_SUSPECT = False              # True: chuyển động ủng hộ hoán ID -> 'uncertain' (clip_3400: 2/2 ca xem lại
-                                        # trên video là tracker đúng, chuyển động sai -> mặc định tắt)
-ENC_UNMATCHED = 1.0                     # chi phí để 1 cặp A/B không nối với ai (= khoảng cách bằng bán kính cho phép)
+
+# --ball (cần --minimap --link): nối định danh QUA CẮT CẢNH bằng người giữ bóng (pipeline/ball.py). Close-up không có
+# phép chiếu nên IdentityLinker không nối được; người giữ bóng trước/sau khi cắt thường là cùng 1 người.
+# TẮT mặc định (thử 2026-11-28 trên clip 3000 frame của video1, experiments/ball_bridge_2026-11-28/RESULTS.md):
+# 22 cắt cảnh, ngưỡng chuẩn -> 0 cặp; ngưỡng nới -> 8 cặp, chỉ 2 đúng (và đúng nhờ may), minimap 38.5% -> 37.5%.
+# Broadcast này cắt sang close-up khi bóng ĐÃ chết (phạm lỗi, ăn mừng); detector bóng nhầm logo CLB trên ngực áo.
+BALL = False
+BALL_MODEL = "yolo26s-soccer.pt"        # model cũ: bắt bóng ở 38-43% frame (conf>=0.3) so với 32-33% của best.pt
+BALL_CONF = 0.25
+BALL_IMGSZ = 1280                       # bóng chỉ ~12-18 px -> imgsz lớn
+BALL_HOLD_R = 0.5                       # giữ bóng: khoảng cách bóng -> chân (đáy-giữa bbox) <= R x chiều cao box
+BALL_HOLD_MARGIN = 0.15                 # người thứ 2 gần gần bằng (chênh < margin) -> tranh bóng, không tính
+BALL_WINDOW_S = 1.0                     # xét người giữ bóng trong N giây cuối shot trước / đầu shot sau
+BALL_MIN_FRAMES = 3                     # cần >= N frame giữ bóng trong cửa sổ
+BALL_MIN_SHARE = 0.6                    # và chiếm >= tỉ lệ này số frame có người giữ bóng của cửa sổ
+BALL_MIN_SHOT_S = 0.4                   # shot ngắn hơn (chớp / chuyển cảnh) -> bỏ
+BALL_LINK_RISKY = False                 # True -> số áo truyền qua nối bóng đánh dấu 'uncertain' ('?')

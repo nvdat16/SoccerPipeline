@@ -31,6 +31,8 @@ from ultralytics import YOLO
 
 import config
 from pipeline.aggregator import TrackletVoter
+from pipeline.ball import BallDetector, bridges as ball_bridges
+from pipeline.dedup import add_dedup_callback
 from pipeline.device import pick_device
 from pipeline.identity import IdentityLinker
 from pipeline.legibility import LegibilityModel
@@ -41,13 +43,13 @@ from pipeline.shots import ShotDetector
 from pipeline.str_recognizer import JerseyNumberRecognizer
 from pipeline.tiling import OwnTracker, tiled_detect
 from pipeline.team import TeamClassifier, text_ink
-from pipeline.torso import match_pose_to_box, torso_box, torso_from_bbox
+from pipeline.torso import match_pose_to_box, torso_box, torso_box_closeup, torso_from_bbox, touches_bottom
 
 VIDEO_EXTS = {".mp4", ".avi", ".mov", ".mkv", ".webm", ".m4v"}
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".bmp"}
 
 
-def parse_args():
+def parse_args(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--source", required=True, help="video, ảnh, hoặc folder chứa video/ảnh")
     ap.add_argument("--output", default="outputs")
@@ -62,6 +64,8 @@ def parse_args():
                          "trackers/botsort_soccer.yaml (thêm GMC) | bytetrack.yaml | botsort.yaml")
     ap.add_argument("--conf", type=float, default=config.DET_CONF)
     ap.add_argument("--imgsz", type=int, default=config.DET_IMGSZ)
+    ap.add_argument("--dedup-iou", type=float, default=config.DEDUP_IOU,
+                    help="bỏ box trùng khác class (gk/player/ref) trên cùng người khi IoU > ngưỡng; 0 = tắt")
     ap.add_argument("--tile", action=argparse.BooleanOptionalAction, default=config.TILE,
                     help=f"detect thêm trên lưới tile {config.TILE_GRID} ở vùng xa camera {config.TILE_REGION} "
                          "để bắt cầu thủ nhỏ (chậm hơn; đo trước bằng tools/far_report.py --video)")
@@ -70,8 +74,14 @@ def parse_args():
     ap.add_argument("--legibility-th", type=float, default=config.LEGIBILITY_THRESHOLD)
     ap.add_argument("--no-legibility", action="store_true",
                     help="bỏ qua legibility classifier, đọc số trên mọi cầu thủ (chậm hơn, nhiều nhiễu hơn)")
-    ap.add_argument("--torso-mode", choices=["pose", "bbox"], default=config.TORSO_MODE,
-                    help="pose: cắt thân áo theo keypoint vai/hông; bbox: cắt theo tỉ lệ bbox, bỏ hẳn model pose")
+    ap.add_argument("--torso-mode", choices=["hybrid", "pose", "bbox"], default=config.TORSO_MODE,
+                    help="hybrid: box nhỏ theo tỉ lệ bbox, box lớn/bị cắt mép dưới theo keypoint vai/hông; "
+                         "pose: mọi box theo keypoint; bbox: theo tỉ lệ bbox, bỏ hẳn model pose")
+    ap.add_argument("--torso-pose-min-h", type=int, default=config.TORSO_POSE_MIN_H,
+                    help="--torso-mode hybrid: box cao >= N px (hoặc chạm mép dưới frame) cắt torso theo pose")
+    ap.add_argument("--leg-bypass-h", type=int, default=config.LEG_BYPASS_H,
+                    help="box cao >= N px bỏ qua legibility, chỉ nhận lần đọc PARSeq có prob >= --str-min-prob; 0 = tắt")
+    ap.add_argument("--str-min-prob", type=float, default=config.STR_MIN_PROB_BYPASS)
     ap.add_argument("--torso-ratio", type=float, nargs=4, default=list(config.TORSO_BBOX_RATIO),
                     metavar=("X1", "Y1", "X2", "Y2"), help="tỉ lệ thân áo trong bbox (cho --torso-mode bbox)")
     ap.add_argument("--kpt-conf", type=float, default=config.KPT_CONF)
@@ -89,6 +99,10 @@ def parse_args():
                          "chuyển động; số áo chỉ có nhờ nối qua lần gặp được đánh dấu 'uncertain'")
     ap.add_argument("--link-solver", choices=["global", "greedy"], default=config.LINK_SOLVER,
                     help="(--link) global: ghép Hungarian tối ưu toàn cục; greedy: tham lam theo chi phí (bản cũ)")
+    ap.add_argument("--ball", action=argparse.BooleanOptionalAction, default=config.BALL,
+                    help="(--minimap --link) detect bóng, nối định danh qua cắt cảnh bằng người giữ bóng trước/sau "
+                         "khi cắt -> số áo đọc ở close-up gắn sang cầu thủ trên minimap")
+    ap.add_argument("--ball-model", default=config.BALL_MODEL, help="detector dùng cho bóng (class 'ball')")
     ap.add_argument("--reid", action=argparse.BooleanOptionalAction, default=config.REID,
                     help="(--link) embedding ngoại hình OSNet để phân định cặp nối trong đám đông "
                          f"(cần <models-dir>/{config.REID_FILE}); số áo truyền qua đó = 'uncertain'")
@@ -116,7 +130,7 @@ def parse_args():
                     help="reset tracker ở mỗi cắt cảnh (mặc định: bật khi --minimap)")
     mm.add_argument("--minimap-video", action="store_true", help="xuất thêm video chỉ có minimap")
     mm.add_argument("--minimap-pos", default=config.MINIMAP_POS)
-    a = ap.parse_args()
+    a = ap.parse_args(argv)
     if a.reset_on_cut is None:
         a.reset_on_cut = a.minimap
     if a.pitch_every is None:
@@ -189,6 +203,10 @@ class PlayerJerseyPipeline:
                 pnl=pnl, max_reproj_px=config.PNL_MAX_REPROJ_PX)
             print(f"[init] minimap: {desc}, sân {self.pitch_cfg.length:g}x{self.pitch_cfg.width:g} m, "
                   f"mỗi {args.pitch_every} frame, reset tracker ở cắt cảnh={args.reset_on_cut}")
+        self.ball = None
+        if args.ball and args.minimap and args.link:
+            self.ball = BallDetector(args.ball_model, self.device, config.BALL_IMGSZ, config.BALL_CONF)
+            print(f"[init] ball: {args.ball_model} (class {self.ball.cls}), nối qua cắt cảnh bằng người giữ bóng")
         self.reid = None
         if args.reid and args.minimap and args.link:
             from pipeline.reid import OSNetEmbedder
@@ -205,6 +223,10 @@ class PlayerJerseyPipeline:
         if args.torso_mode == "bbox":
             self.pose = None
             print(f"[init] torso-mode=bbox (không dùng pose), ratio={tuple(args.torso_ratio)}")
+        elif args.torso_mode == "hybrid" and not self.det_is_pose:
+            self.pose = YOLO(args.pose_model)
+            print(f"[init] torso-mode=hybrid: box < {args.torso_pose_min_h}px theo tỉ lệ {tuple(args.torso_ratio)}, "
+                  f"box lớn/chạm mép dưới theo pose ({args.pose_model})")
         elif self.det_is_pose:
             self.pose = None
         else:
@@ -215,6 +237,11 @@ class PlayerJerseyPipeline:
     def analyse(self, frames, total, prof: StepTimer, crops_dir=None):
         a = self.args
         detector = YOLO(a.det_model)  # model mới cho mỗi video -> reset tracker
+        dedup = {"removed": 0}
+        if a.dedup_iou > 0:
+            person = {i for i, n in self.class_names.items()
+                      if str(n).lower() in config.PLAYER_CLASS_NAMES + config.REFEREE_CLASS_NAMES}
+            add_dedup_callback(detector, person, a.dedup_iou, dedup)
         yolo_kw = dict(conf=a.conf, imgsz=a.imgsz, classes=a.classes, device=self.device, verbose=False)
         voter = TrackletVoter(config.FILTER_THRESHOLD, a.sum_th, config.USE_BIAS)
         teamer = TeamClassifier(config.TEAM_FIT_SAMPLES, config.TEAM_MIN_SAMPLES, config.TEAM_OUTLIER_MAD,
@@ -223,7 +250,7 @@ class PlayerJerseyPipeline:
         frame_log = []
         read_log = []             # [(frame_idx, track_id, label, prob)] mọi lần PARSeq đọc
         span = {}                 # track_id -> [first_frame, last_frame]
-        stats = defaultdict(lambda: {"attempts": 0, "legible": 0, "no_pose": 0})
+        stats = defaultdict(lambda: {"attempts": 0, "legible": 0, "no_pose": 0, "bypass": 0, "bypass_ok": 0})
         shots = ShotDetector() if (a.minimap or a.reset_on_cut) else None
         if self.calib is not None:
             self.calib.reset()
@@ -233,6 +260,8 @@ class PlayerJerseyPipeline:
         shot_id, shot_start, id_offset, max_id = 0, 0, 0, 0
         own = OwnTracker(a.tracker) if a.tile else None   # --tile: tự gọi tracker với detection đã gộp full + tile
         geo["tile_extra"] = 0
+        geo["dedup"] = dedup
+        geo["ball"] = {}                                   # frame -> (cx, cy, w, conf)
 
         for idx, frame in tqdm(timed_frames(frames, prof), total=total, desc="analyse"):
             is_cut = False
@@ -266,6 +295,11 @@ class PlayerJerseyPipeline:
                     geo["tile_extra"] += n_extra
                     tracks_arr = own.update(tb, tc, tk, frame)
                 total_ms = (time.perf_counter() - t0) * 1000
+            if self.ball is not None:
+                with prof("2c. ball detect", n_items=1):
+                    bl = self.ball(frame)
+                if bl is not None:
+                    geo["ball"][idx] = bl
             sp = r.speed  # ms, ultralytics tự đo
             prof.add("   ├ yolo preprocess", sp.get("preprocess", 0))
             prof.add("   ├ yolo inference", sp.get("inference", 0))
@@ -352,15 +386,18 @@ class PlayerJerseyPipeline:
                     and int(clss[i]) in self.read_classes]
             if not cand:
                 continue
-            if a.no_legibility:
-                leg_prob = np.ones(len(cand))
+            # box lớn bỏ qua legibility (ngoài phân phối SoccerNet), lọc sau bằng prob của PARSeq
+            bypass = {i for i in cand if a.leg_bypass_h > 0 and boxes[i][3] - boxes[i][1] >= a.leg_bypass_h}
+            to_check = [i for i in cand if i not in bypass]
+            if a.no_legibility or not to_check:
+                leg_prob = np.ones(len(to_check))
             else:
-                with prof("3. legibility", n_items=len(cand)):
+                with prof("3. legibility", n_items=len(to_check)):
                     player_crops = [frame[int(boxes[i][1]):int(boxes[i][3]), int(boxes[i][0]):int(boxes[i][2])]
-                                    for i in cand]
+                                    for i in to_check]
                     leg_prob = self.legibility.predict(player_crops)
 
-            legible = [i for i, p in zip(cand, leg_prob) if p > a.legibility_th]
+            legible = [i for i, p in zip(to_check, leg_prob) if p > a.legibility_th] + sorted(bypass)
             for i in cand:
                 stats[int(ids[i])]["attempts"] += 1
             if not legible:
@@ -368,9 +405,14 @@ class PlayerJerseyPipeline:
 
             # --- keypoints -> crop thân áo
             bbox_mode = a.torso_mode == "bbox"
-            if kpts is None and not bbox_mode:
+            hybrid = a.torso_mode == "hybrid"
+            use_pose = {i for i in legible if not bbox_mode and (not hybrid or boxes[i][3] - boxes[i][1] >= a.torso_pose_min_h
+                                                                  or touches_bottom(boxes[i], frame.shape))}
+            p_boxes, p_kpts = np.zeros((0, 4)), None
+            if kpts is None and use_pose:
                 with prof("4. pose (model riêng)", n_items=1):
-                    pr = self.pose(frame, imgsz=a.imgsz, device=self.device, verbose=False)[0]
+                    pr = self.pose(frame, imgsz=config.POSE_IMGSZ if hybrid else a.imgsz, device=self.device,
+                                   verbose=False)[0]
                     p_boxes = pr.boxes.xyxy.cpu().numpy() if pr.boxes is not None else np.zeros((0, 4))
                     p_kpts = pr.keypoints.data.cpu().numpy() if pr.keypoints is not None else None
             torso_crops, owners = [], []
@@ -378,7 +420,7 @@ class PlayerJerseyPipeline:
             for i in legible:
                 tid = int(ids[i])
                 stats[tid]["legible"] += 1
-                if bbox_mode:
+                if i not in use_pose:
                     tb = torso_from_bbox(boxes[i], frame.shape, a.torso_ratio)
                 else:
                     if kpts is not None:
@@ -386,13 +428,18 @@ class PlayerJerseyPipeline:
                     else:
                         j = match_pose_to_box(boxes[i], p_boxes)
                         k = p_kpts[j] if j >= 0 and p_kpts is not None else None
-                    tb = torso_box(k, frame.shape, a.kpt_conf, config.TORSO_PADDING)
+                    if hybrid:
+                        tb = torso_box_closeup(k, boxes[i], frame.shape, a.kpt_conf, config.TORSO_PADDING)
+                        if tb is None and not touches_bottom(boxes[i], frame.shape):
+                            tb = torso_from_bbox(boxes[i], frame.shape, a.torso_ratio)   # box nguyên vẹn: vẫn ổn
+                    else:
+                        tb = torso_box(k, frame.shape, a.kpt_conf, config.TORSO_PADDING)
                 if tb is None:
                     stats[tid]["no_pose"] += 1
                     continue
                 x1, y1, x2, y2 = tb
                 torso_crops.append(frame[y1:y2, x1:x2])
-                owners.append(tid)
+                owners.append((tid, i in bypass))
             prof.add("5. torso crop", (time.perf_counter() - t_crop) * 1000, n_items=len(legible))
 
             # --- PARSeq đọc số
@@ -400,7 +447,12 @@ class PlayerJerseyPipeline:
                 continue
             with prof("6. STR (PARSeq)", n_items=len(torso_crops)):
                 preds = self.recognizer.predict(torso_crops)
-            for tid, crop, (label, prob) in zip(owners, torso_crops, preds):
+            for (tid, byp), crop, (label, prob) in zip(owners, torso_crops, preds):
+                if byp:
+                    stats[tid]["bypass"] += 1
+                    if prob < a.str_min_prob:
+                        continue
+                    stats[tid]["bypass_ok"] += 1
                 voter.add(tid, label, prob)
                 read_log.append((idx, tid, label, prob))
                 if crops_dir is not None:
@@ -501,6 +553,16 @@ class PlayerJerseyPipeline:
                 (tw, th), _ = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, 0.6, 2)
                 cv2.rectangle(frame, (x1, y1 - th - 6), (x1 + tw + 4, y1), color, -1)
                 cv2.putText(frame, text, (x1 + 2, y1 - 4), cv2.FONT_HERSHEY_SIMPLEX, 0.6, text_ink(color), 2)
+            if geo is not None and geo.get("ball"):           # --ball: bóng (vòng vàng) + người giữ bóng (tam giác)
+                bl = geo["ball"].get(idx)
+                if bl is not None:
+                    cv2.circle(frame, (int(bl[0]), int(bl[1])), max(6, int(bl[2])), (0, 255, 255), 2)
+                ht = geo.get("holder", {}).get(idx)
+                for _, tid, x1, y1, x2, y2, *_ in rows:
+                    if tid == ht:
+                        cx = (x1 + x2) // 2
+                        pts = np.array([[cx, y1 - 30], [cx - 9, y1 - 46], [cx + 9, y1 - 46]], np.int32)
+                        cv2.fillPoly(frame, [pts], (0, 255, 255))
             if mm is not None:
                 dots = [(*positions[(idx, row[1])], roles.get(row[1], "player"), det_num.get(row[:2], -1),
                          team_of.get(row[:2], -1)) for row in rows if (idx, row[1]) in positions]
@@ -598,8 +660,20 @@ class PlayerJerseyPipeline:
                                                           sum_threshold=a.sum_th, use_bias=config.USE_BIAS))
                 linker.enc_split = a.enc_split
                 linker.solver = a.link_solver
+                br = None
+                if self.ball is not None:
+                    rbf = defaultdict(list)
+                    for r in frame_log:
+                        rbf[r[0]].append((r[1], r[2], r[3], r[4], r[5]))
+                    br, geo["ball_stats"], geo["holder"] = ball_bridges(
+                        rbf, geo["ball"], {r[0]: r[8] for r in frame_log} | {f: s for f, s in geo["shot_of"].items()},
+                        size[1], roles, team_of, fps, config)
                 ident, players, link_stats = linker.run([(r[0], r[1]) for r in frame_log], positions, team_of,
-                                                        roles, geo["reads"], emb=geo["emb"] or None)
+                                                        roles, geo["reads"], emb=geo["emb"] or None, bridges=br)
+                if self.ball is not None:
+                    link_stats["ball"] = geo["ball_stats"]
+                    with open(out_dir / "ball_links.json", "w") as f:
+                        json.dump(linker.ball_links, f, indent=1)
             for k, (pid, num, how) in ident.items():
                 det_pid[k], det_num[k], det_src[k] = pid, num, how
             ids = defaultdict(lambda: defaultdict(int))     # track -> player_id -> số frame
@@ -613,6 +687,13 @@ class PlayerJerseyPipeline:
             json.dump({"source": str(src), "fps": fps, "frame_size": list(size), "shots": geo["shots"],
                        "minimap": mm_summary,
                        "teams": team_info, "link": link_stats, "players": players, "tracks": tracks}, f, indent=2)
+        if geo.get("ball"):
+            with open(out_dir / "ball.csv", "w", newline="") as f:
+                w = csv.writer(f)
+                w.writerow(["frame", "cx", "cy", "w", "conf", "holder_track"])
+                hold = geo.get("holder", {})
+                w.writerows((fr, f"{b[0]:.1f}", f"{b[1]:.1f}", f"{b[2]:.1f}", f"{b[3]:.3f}", hold.get(fr, ""))
+                            for fr, b in sorted(geo["ball"].items()))
         with open(out_dir / "reads.csv", "w", newline="") as f:
             w = csv.writer(f)
             w.writerow(["frame", "track_id", "label", "prob"])
@@ -688,6 +769,14 @@ class PlayerJerseyPipeline:
                   f"(ngoài sân -> bỏ {s['pct_outside']}%, chân bị cắt ở mép frame {s['pct_cut_off']}%)")
         elif geo["shots"] > 1:
             print(f"  shots: {geo['shots']} (tracker reset ở mỗi cắt cảnh)")
+        if a.dedup_iou > 0:
+            print(f"  dedup: bỏ {geo['dedup']['removed']} box trùng khác class (IoU > {a.dedup_iou}, trước tracker)")
+        if geo.get("ball_stats") is not None:
+            bs, lb = geo["ball_stats"], (link_stats or {}).get("ball_bridges", {})
+            print(f"  ball: có bóng {bs.get('frames_with_ball', 0)}/{n_frames} frame, xác định người giữ bóng "
+                  f"{bs.get('frames_with_holder', 0)} frame | {bs.get('cuts', 0)} cắt cảnh: có người giữ bóng trước "
+                  f"{bs.get('holder_before', 0)}, sau {bs.get('holder_after', 0)} -> {bs.get('bridges', 0)} cặp "
+                  f"(lệch đội {bs.get('team_mismatch', 0)}, lệch vai trò {bs.get('role_mismatch', 0)}) -> nối {lb}")
         if a.tile:
             print(f"  tile: thêm {geo['tile_extra']} box cầu thủ nhỏ mà full frame không thấy (trước tracker)")
 
@@ -706,6 +795,8 @@ class PlayerJerseyPipeline:
         timing["analyse_fps"] = round(n_frames / max(elapsed, 1e-9), 2)
         timing["config"] = {"det_model": a.det_model, "torso_mode": a.torso_mode,
                             "pose_model": None if (self.det_is_pose or a.torso_mode == "bbox") else a.pose_model,
+                            "torso_pose_min_h": a.torso_pose_min_h, "leg_bypass_h": a.leg_bypass_h,
+                            "str_min_prob": a.str_min_prob,
                             "imgsz": a.imgsz, "stride": a.stride, "no_legibility": a.no_legibility,
                             "minimap": a.minimap, "pitch_every": a.pitch_every if a.minimap else None,
                             "reset_on_cut": a.reset_on_cut, "teams": a.teams, "tracker": Path(a.tracker).name,

@@ -52,3 +52,34 @@ def match_pose_to_box(box, pose_boxes: np.ndarray) -> int:
     iou = inter / (area(np.asarray(box)) + area(pose_boxes) - inter + 1e-6)
     i = int(iou.argmax())
     return i if iou[i] > 0.5 else -1
+
+
+def touches_bottom(box, frame_shape, margin: int = 3) -> bool:
+    """Box chạm mép dưới frame = người bị cắt ngang (close-up) -> tỉ lệ bbox không còn đúng."""
+    return float(box[3]) >= frame_shape[0] - margin
+
+
+def torso_box_closeup(kpts: np.ndarray, box, frame_shape, kpt_conf: float, padding: int) -> Optional[tuple]:
+    """Torso cho cầu thủ lớn/bị cắt: cần 2 vai; có hông thì lấy tới hông, không có (bị cắt ngang eo, hông
+    khuất) thì kéo xuống 1.4 x độ rộng vai, không quá đáy box. Rộng tối thiểu = khoảng cách 2 vai."""
+    if kpts is None or len(kpts) < 13:
+        return None
+    sh = kpts[[5, 6]]
+    if np.any(sh[:, 2] < kpt_conf):
+        return None
+    hips = kpts[[11, 12]]
+    hips = hips[hips[:, 2] >= kpt_conf]
+    h, w = frame_shape[:2]
+    sw = max(float(abs(sh[0, 0] - sh[1, 0])), 0.25 * (float(box[2]) - float(box[0])))  # quay nghiêng: 2 vai sát nhau
+    cx = float(sh[:, 0].mean())
+    top = float(sh[:, 1].min())
+    bottom = float(hips[:, 1].max()) if len(hips) else top + 1.4 * sw
+    bottom = min(bottom, float(box[3]))
+    xs = list(sh[:, 0]) + (list(hips[:, 0]) if len(hips) else [])
+    x1 = max(0, int(min(min(xs), cx - sw / 2) - padding))
+    x2 = min(w - 1, int(max(max(xs), cx + sw / 2) + padding))
+    y1 = max(0, int(top - padding))
+    y2 = min(h - 1, int(bottom))
+    if x2 - x1 < 8 or y2 - y1 < 8:
+        return None
+    return x1, y1, x2, y2
