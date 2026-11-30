@@ -24,6 +24,8 @@ video ─► yolo26s-soccer (detect player + goalkeeper)
 1. Tạo Kaggle Notebook, import file [kaggle_notebook.ipynb](kaggle_notebook.ipynb) (File → Import Notebook).
 2. Settings: **Accelerator = GPU T4**, **Internet = On**, Add Input là dataset chứa video `.mp4`.
 3. Run All.
+4. (Tuỳ chọn) Cell 9 đo tốc độ toàn pipeline trên đoạn 1 s / 5 s / 10 s, có và không có minimap (`tools/benchmark.py`,
+   khoảng 3–6 phút); cell 9b so sánh với lần đo trên Mac M1 trong `experiments/benchmark_2026-11-28/`.
 
 Hoặc chạy bằng lệnh:
 ```bash
