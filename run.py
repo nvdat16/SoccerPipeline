@@ -102,6 +102,9 @@ def parse_args(argv=None):
     ap.add_argument("--ball", action=argparse.BooleanOptionalAction, default=config.BALL,
                     help="(--minimap --link) detect bóng, nối định danh qua cắt cảnh bằng người giữ bóng trước/sau "
                          "khi cắt -> số áo đọc ở close-up gắn sang cầu thủ trên minimap")
+    ap.add_argument("--xcut", action=argparse.BooleanOptionalAction, default=config.XCUT,
+                    help="(--minimap --link) nối định danh qua cắt cảnh giữa 2 shot rộng liên tiếp theo vị trí trên "
+                         "sân (chỉ cho broadcast liên tục, không cho video highlight)")
     ap.add_argument("--ball-model", default=config.BALL_MODEL, help="detector dùng cho bóng (class 'ball')")
     ap.add_argument("--reid", action=argparse.BooleanOptionalAction, default=config.REID,
                     help="(--link) embedding ngoại hình OSNet để phân định cặp nối trong đám đông "
@@ -200,6 +203,7 @@ class PlayerJerseyPipeline:
                 ema=config.PITCH_EMA, max_flow_frames=config.PITCH_MAX_FLOW_FRAMES,
                 # switch_after tính theo số lần đo -> quy đổi để luôn ~PITCH_SWITCH_AFTER frame
                 switch_after=max(3, -(-config.PITCH_SWITCH_AFTER // max(args.pitch_every, 1))),
+                mirror=getattr(config, "PITCH_MIRROR", "flip"),
                 pnl=pnl, max_reproj_px=config.PNL_MAX_REPROJ_PX)
             print(f"[init] minimap: {desc}, sân {self.pitch_cfg.length:g}x{self.pitch_cfg.width:g} m, "
                   f"mỗi {args.pitch_every} frame, reset tracker ở cắt cảnh={args.reset_on_cut}")
@@ -256,7 +260,8 @@ class PlayerJerseyPipeline:
             self.calib.reset()
         geo = {"homs": {}, "shots": 0, "status": defaultdict(int), "err_m": [], "err_px": [],
                "projected": 0, "outside": 0, "cut_off": 0, "players": 0,
-               "motion": {}, "shot_of": {}, "shape": None, "emb": {}}
+               "motion": {}, "shot_of": {}, "shape": None, "emb": {},
+               "n_mirror0": self.calib.n_mirror if self.calib is not None else 0}
         shot_id, shot_start, id_offset, max_id = 0, 0, 0, 0
         own = OwnTracker(a.tracker) if a.tile else None   # --tile: tự gọi tracker với detection đã gộp full + tile
         geo["tile_extra"] = 0
@@ -649,6 +654,7 @@ class PlayerJerseyPipeline:
             with prof("7b. smooth positions", n_items=len(frame_log)):
                 positions = smooth_positions([(r[0], (r[1], r[8]), r[9], r[10]) for r in frame_log])
             mm_summary = minimap_summary(geo)
+            mm_summary["n_mirror_measurements"] = self.calib.n_mirror - geo.get("n_mirror0", 0)
 
         # số áo theo từng detection: mặc định = số của cả track; với --link = số của cầu thủ (chuỗi nối)
         det_num = {(r[0], r[1]): numbers.get(r[1], -1) for r in frame_log}
@@ -660,6 +666,7 @@ class PlayerJerseyPipeline:
                                                           sum_threshold=a.sum_th, use_bias=config.USE_BIAS))
                 linker.enc_split = a.enc_split
                 linker.solver = a.link_solver
+                linker.xcut = a.xcut
                 br = None
                 if self.ball is not None:
                     rbf = defaultdict(list)
@@ -669,7 +676,8 @@ class PlayerJerseyPipeline:
                         rbf, geo["ball"], {r[0]: r[8] for r in frame_log} | {f: s for f, s in geo["shot_of"].items()},
                         size[1], roles, team_of, fps, config)
                 ident, players, link_stats = linker.run([(r[0], r[1]) for r in frame_log], positions, team_of,
-                                                        roles, geo["reads"], emb=geo["emb"] or None, bridges=br)
+                                                        roles, geo["reads"], emb=geo["emb"] or None, bridges=br,
+                                                        shot_of={r[0]: r[8] for r in frame_log})
                 if self.ball is not None:
                     link_stats["ball"] = geo["ball_stats"]
                     with open(out_dir / "ball_links.json", "w") as f:
@@ -801,7 +809,9 @@ class PlayerJerseyPipeline:
                             "minimap": a.minimap, "pitch_every": a.pitch_every if a.minimap else None,
                             "reset_on_cut": a.reset_on_cut, "teams": a.teams, "tracker": Path(a.tracker).name,
                             "conf": a.conf, "tile": a.tile, "enc_split": a.enc_split,
-                            "link_solver": a.link_solver, "reid": a.reid}
+                            "link_solver": a.link_solver, "reid": a.reid, "xcut": a.xcut,
+                            "calib": (f"{a.calib}:{config.PNL_KP_FILE}" if a.calib == "pnlcalib" else a.calib)
+                            if a.minimap else None}
         StepTimer.print_table(timing)
         print(f"  analyse (pass 1, không tính render): {timing['analyse_fps']} fps")
         with open(out_dir / "timing.json", "w") as f:

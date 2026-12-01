@@ -78,6 +78,8 @@ def main():
     ap.add_argument("--set", nargs="*", default=[], metavar="KEY=VALUE", help="override hằng số trong config.py")
     ap.add_argument("--ball", action=argparse.BooleanOptionalAction, default=False,
                     help="nối qua cắt cảnh bằng người giữ bóng (cần <run_dir>/ball.csv của run.py --ball)")
+    ap.add_argument("--replays", default=None,
+                    help="replays.json (tools/replay_flags.py): shot nằm phần lớn trong replay không dùng để nối qua cắt cảnh")
     ap.add_argument("--emb", default=None, help="file .npz embedding re-ID (tools/reid_bench.py embed) -> linker dùng re-ID")
     a = ap.parse_args()
 
@@ -110,8 +112,18 @@ def main():
             shot_of[fr] = int(r["shot_id"])
         br, bstats, _ = ball_bridges(rbf, ball, shot_of, meta["frame_size"][1], d["roles"], d["team_of"], fps, cfg)
         print("ball:", bstats)
+    shot_of = {int(r["frame"]): int(r["shot_id"]) for r in det_rows if r.get("shot_id", "") != ""}
+    skip = set()
+    if a.replays:
+        rr = json.loads(Path(a.replays).read_text())["replay_ranges"]
+        in_rep, tot = Counter(), Counter()
+        for f, k in shot_of.items():
+            tot[k] += 1
+            in_rep[k] += any(lo <= f <= hi for lo, hi in rr)
+        skip = {k for k in tot if in_rep[k] > 0.5 * tot[k]}
+        print(f"replay: {len(rr)} đoạn -> bỏ {len(skip)} shot khi nối qua cắt cảnh: {sorted(skip)}")
     ident, players, stats = linker.run(d["dets"], d["positions"], d["team_of"], d["roles"], reads, emb=emb,
-                                       bridges=br)
+                                       bridges=br, shot_of=shot_of, skip_shots=skip)
 
     def patch(rows, header, path):
         with open(path, "w", newline="") as f:
@@ -133,6 +145,9 @@ def main():
     meta = {**meta, "link": stats, "players": players, "relink": {"enc_split": a.enc_split, "set": a.set, "emb": a.emb, "ball": a.ball}}
     (out / "tracks.json").write_text(json.dumps(meta, indent=2))
     (out / "links.json").write_text(json.dumps(linker.links, indent=1))
+    if linker.xcut:
+        (out / "xcut_links.json").write_text(json.dumps({"transitions": stats["xcut_transitions"],
+                                                         "links": linker.xcut_links}, indent=1))
     if a.ball:
         (out / "ball_links.json").write_text(json.dumps(linker.ball_links, indent=1))
 
@@ -142,6 +157,9 @@ def main():
         print(f"  re-ID: {stats['crowd_resolved_by_reid']} cặp đám đông được ngoại hình phân định -> nối {stats['links_reid']}")
     print(f"  {stats['segments']} đoạn -> nối {stats['links']} ({stats['solver']}; qua lần gặp {stats['encounter_links']}), bỏ mập mờ "
           f"{stats['skipped_ambiguous']}, bỏ đông người {stats['skipped_crowd']}, khác số {stats['skipped_number_conflict']}")
+    if linker.xcut:
+        print(f"  qua cắt cảnh: {len(stats['xcut_transitions'])} lần chuyển shot rộng -> nối {stats['links_xcut']}, "
+              f"bỏ mập mờ {stats['xcut_skipped_ambiguous']}")
     print(f"  gặp đồng đội {stats['encounters']} lần, đoạn E gắn lại {stats['encounter_segments_attached']}/"
           f"{stats['encounter_segments']}")
     print(f"  detection có số: tự đọc {100 * stats['dets_read'] / n:.1f}% + nhờ nối {100 * stats['dets_linked'] / n:.1f}%"

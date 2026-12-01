@@ -1,0 +1,22 @@
+[outputs/v2_m10-15/v2_m10-15] enc_split=False 
+  718 đoạn -> nối 31 (global; qua lần gặp 0), bỏ mập mờ 2, bỏ đông người 16, khác số 0
+  gặp đồng đội 0 lần, đoạn E gắn lại 0/0
+  detection có số: tự đọc 19.7% + nhờ nối 0.5% + không chắc 0.0% | 25 cầu thủ có số | trùng ID trong 1 frame: 0 | hạ số (chồng thời gian): 2
+  minimap: 26.0% chấm cầu thủ có số áo (23382 chấm)
+  -> outputs/v2_m10-15/v2_m10-15/relink_base
+replay: 3 đoạn -> bỏ 24 shot khi nối qua cắt cảnh: [3, 4, 5, 6, 7, 8, 9, 10, 11, 22, 23, 24, 25, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48]
+[outputs/v2_m10-15/v2_m10-15] enc_split=False XCUT=true
+  718 đoạn -> nối 37 (global; qua lần gặp 0), bỏ mập mờ 2, bỏ đông người 16, khác số 0
+  qua cắt cảnh: 3 lần chuyển shot rộng -> nối 6, bỏ mập mờ 5
+  gặp đồng đội 0 lần, đoạn E gắn lại 0/0
+  detection có số: tự đọc 19.7% + nhờ nối 0.9% + không chắc 0.0% | 25 cầu thủ có số | trùng ID trong 1 frame: 0 | hạ số (chồng thời gian): 2
+  minimap: 26.8% chấm cầu thủ có số áo (23382 chấm)
+  -> outputs/v2_m10-15/v2_m10-15/relink_xcut
+replay: 3 đoạn -> bỏ 24 shot khi nối qua cắt cảnh: [3, 4, 5, 6, 7, 8, 9, 10, 11, 22, 23, 24, 25, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48]
+[outputs/v2_m10-15/v2_m10-15] enc_split=False XCUT=true XCUT_SHIFT=false
+  718 đoạn -> nối 36 (global; qua lần gặp 0), bỏ mập mờ 2, bỏ đông người 16, khác số 0
+  qua cắt cảnh: 3 lần chuyển shot rộng -> nối 5, bỏ mập mờ 1
+  gặp đồng đội 0 lần, đoạn E gắn lại 0/0
+  detection có số: tự đọc 19.3% + nhờ nối 2.1% + không chắc 0.0% | 25 cầu thủ có số | trùng ID trong 1 frame: 0 | hạ số (chồng thời gian): 4
+  minimap: 28.6% chấm cầu thủ có số áo (23382 chấm)
+  -> outputs/v2_m10-15/v2_m10-15/relink_xcut_noshift

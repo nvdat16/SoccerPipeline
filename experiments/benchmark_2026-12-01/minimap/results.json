@@ -1,0 +1,144 @@
+{
+  "source": "../video1.mp4",
+  "start_frame": 3400,
+  "run_args": [
+    "--det-model",
+    "best.pt",
+    "--minimap"
+  ],
+  "device": "mps",
+  "machine": "arm64 macOS-27.0-arm64-arm-64bit",
+  "import_s": 3.96,
+  "init_s": 4.77,
+  "warmup_s": 1.99,
+  "cold": {
+    "wall_s": 8.827,
+    "analyse_s": 8.651,
+    "post_s": 0.024,
+    "render_s": 0.153,
+    "groups": {
+      "detect+track": 2.179,
+      "pitch calib (minimap)": 4.717,
+      "shot detect": 0.027,
+      "legibility": 0.85,
+      "pose": 0.485,
+      "PARSeq": 0.219,
+      "team": 0.023,
+      "decode": 0.042,
+      "fill H + smooth + link": 0.006,
+      "render + encode": 0.153
+    },
+    "frames": 25
+  },
+  "warm": [
+    {
+      "video_s": 1.0,
+      "frames": 25,
+      "wall_s_runs": [
+        6.87,
+        6.802
+      ],
+      "wall_s": 6.836,
+      "analyse_s": 6.702,
+      "post_s": 0.006,
+      "render_s": 0.161,
+      "groups": {
+        "detect+track": 1.515,
+        "pitch calib (minimap)": 4.314,
+        "shot detect": 0.024,
+        "legibility": 0.438,
+        "pose": 0.11,
+        "PARSeq": 0.147,
+        "team": 0.02,
+        "decode": 0.036,
+        "fill H + smooth + link": 0.005,
+        "render + encode": 0.161
+      },
+      "x_realtime": 6.84,
+      "fps": 3.66,
+      "one_shot_s": 17.6
+    },
+    {
+      "video_s": 2.0,
+      "frames": 50,
+      "wall_s_runs": [
+        14.005,
+        13.542
+      ],
+      "wall_s": 13.774,
+      "analyse_s": 13.699,
+      "post_s": 0.007,
+      "render_s": 0.3,
+      "groups": {
+        "detect+track": 3.176,
+        "pitch calib (minimap)": 8.147,
+        "shot detect": 0.049,
+        "legibility": 1.473,
+        "pose": 0.116,
+        "PARSeq": 0.498,
+        "team": 0.038,
+        "decode": 0.068,
+        "fill H + smooth + link": 0.008,
+        "render + encode": 0.3
+      },
+      "x_realtime": 6.89,
+      "fps": 3.63,
+      "one_shot_s": 24.5
+    },
+    {
+      "video_s": 5.0,
+      "frames": 125,
+      "wall_s_runs": [
+        37.091,
+        35.915
+      ],
+      "wall_s": 36.503,
+      "analyse_s": 36.232,
+      "post_s": 0.105,
+      "render_s": 0.754,
+      "groups": {
+        "detect+track": 7.873,
+        "pitch calib (minimap)": 20.846,
+        "shot detect": 0.127,
+        "legibility": 4.969,
+        "pose": 0.621,
+        "PARSeq": 1.208,
+        "team": 0.145,
+        "decode": 0.204,
+        "fill H + smooth + link": 0.024,
+        "render + encode": 0.754
+      },
+      "x_realtime": 7.3,
+      "fps": 3.42,
+      "one_shot_s": 47.2
+    },
+    {
+      "video_s": 10.0,
+      "frames": 250,
+      "wall_s_runs": [
+        65.52,
+        64.728
+      ],
+      "wall_s": 65.124,
+      "analyse_s": 63.939,
+      "post_s": 0.134,
+      "render_s": 1.448,
+      "groups": {
+        "detect+track": 13.234,
+        "pitch calib (minimap)": 40.614,
+        "shot detect": 0.235,
+        "legibility": 6.893,
+        "pose": 0.134,
+        "PARSeq": 2.021,
+        "team": 0.18,
+        "decode": 0.31,
+        "fill H + smooth + link": 0.015,
+        "render + encode": 1.448
+      },
+      "x_realtime": 6.51,
+      "fps": 3.84,
+      "one_shot_s": 75.8
+    }
+  ],
+  "ffmpeg": false
+}

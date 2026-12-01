@@ -1,0 +1,147 @@
+{
+ "transitions": [
+  {
+   "from_shot": 30,
+   "to_shot": 34,
+   "end_frame": 6328,
+   "start_frame": 6570,
+   "gap_s": 8.07,
+   "n_end": 15,
+   "n_start": 18,
+   "shift_m": [
+    -7.5,
+    -2.3
+   ],
+   "shift_votes": [
+    2,
+    4
+   ],
+   "radius_m": 4.6,
+   "candidates": 10
+  },
+  {
+   "from_shot": 34,
+   "to_shot": 36,
+   "end_frame": 6938,
+   "start_frame": 7075,
+   "gap_s": 4.57,
+   "n_end": 12,
+   "n_start": 14,
+   "shift_m": [
+    -6.8,
+    -7.7
+   ],
+   "shift_votes": [
+    0,
+    4
+   ],
+   "radius_m": 3.9,
+   "candidates": 6
+  },
+  {
+   "from_shot": 36,
+   "to_shot": 49,
+   "end_frame": 8099,
+   "start_frame": 8912,
+   "gap_s": 27.1,
+   "n_end": 16,
+   "n_start": 2,
+   "shift_m": [
+    0.0,
+    0.0
+   ],
+   "shift_votes": [
+    0,
+    0
+   ],
+   "radius_m": 8.0,
+   "candidates": 0
+  }
+ ],
+ "links": [
+  {
+   "from_track": 844,
+   "from_frame": 6938,
+   "to_track": 886,
+   "to_frame": 7075,
+   "cost": -0.153,
+   "gap_s": 4.57,
+   "dist_m": 1.4,
+   "radius_m": 3.9,
+   "speed_from": null,
+   "speed_to": null,
+   "via_encounter": false,
+   "decision": "xcut"
+  },
+  {
+   "from_track": 701,
+   "from_frame": 6328,
+   "to_track": 803,
+   "to_frame": 6570,
+   "cost": 0.186,
+   "gap_s": 8.07,
+   "dist_m": 0.9,
+   "radius_m": 4.6,
+   "speed_from": null,
+   "speed_to": null,
+   "via_encounter": false,
+   "decision": "xcut"
+  },
+  {
+   "from_track": 848,
+   "from_frame": 6938,
+   "to_track": 887,
+   "to_frame": 7075,
+   "cost": 0.218,
+   "gap_s": 4.57,
+   "dist_m": 0.9,
+   "radius_m": 3.9,
+   "speed_from": null,
+   "speed_to": null,
+   "via_encounter": false,
+   "decision": "xcut"
+  },
+  {
+   "from_track": 717,
+   "from_frame": 6328,
+   "to_track": 806,
+   "to_frame": 6570,
+   "cost": 0.226,
+   "gap_s": 8.07,
+   "dist_m": 1.0,
+   "radius_m": 4.6,
+   "speed_from": null,
+   "speed_to": null,
+   "via_encounter": false,
+   "decision": "xcut"
+  },
+  {
+   "from_track": 801,
+   "from_frame": 6938,
+   "to_track": 880,
+   "to_frame": 7075,
+   "cost": 0.974,
+   "gap_s": 4.57,
+   "dist_m": 3.8,
+   "radius_m": 3.9,
+   "speed_from": null,
+   "speed_to": null,
+   "via_encounter": false,
+   "decision": "xcut"
+  },
+  {
+   "from_track": 845,
+   "from_frame": 6938,
+   "to_track": 883,
+   "to_frame": 7075,
+   "cost": 0.977,
+   "gap_s": 4.57,
+   "dist_m": 3.8,
+   "radius_m": 3.9,
+   "speed_from": null,
+   "speed_to": null,
+   "via_encounter": false,
+   "decision": "xcut"
+  }
+ ]
+}

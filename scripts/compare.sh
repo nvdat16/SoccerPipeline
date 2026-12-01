@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
-# Chạy các luồng (bbox, pose, no_legibility, coco) trên cùng 1 video rồi in bảng so sánh.
+# Chạy các luồng (best, bbox, pose, no_legibility, coco) trên cùng 1 video rồi in bảng so sánh.
 #   MAX_FRAMES=2500 bash scripts/compare.sh <video> [output_dir]
 #   CASES="bbox pose" bash scripts/compare.sh <video>          # chỉ chạy một số luồng
 source "$(dirname "${BASH_SOURCE[0]}")/_common.sh"
 OUT="${OUT:-outputs/compare}"
-CASES="${CASES:-bbox pose no_legibility coco}"
+CASES="${CASES:-best bbox pose no_legibility coco}"
 DIR="$(dirname "${BASH_SOURCE[0]}")"
 for c in $CASES; do
   echo "================ $c"
-  bash "$DIR/run_$c.sh" "$SOURCE" "$OUT/$c" --no-video ${EXTRA[@]+"${EXTRA[@]}"}
+  script="$DIR/run_$c.sh"; [[ -f "$script" ]] || script="$DIR/legacy/run_$c.sh"   # best ở scripts/, luồng cũ ở legacy/
+  bash "$script" "$SOURCE" "$OUT/$c" --no-video ${EXTRA[@]+"${EXTRA[@]}"}
 done
 
 "$PYTHON" - "$OUT" "$SOURCE" $CASES <<'PY'

@@ -24,3 +24,6 @@ yolo26s-pose.pt
 # benchmark / thí nghiệm: clip cắt ra và output render (nặng, tạo lại được) — chỉ commit RESULTS.md, json, log
 experiments/**/clips/
 experiments/**/runs/
+
+# clip cắt từ video để thử nghiệm (vài trăm MB)
+clips/

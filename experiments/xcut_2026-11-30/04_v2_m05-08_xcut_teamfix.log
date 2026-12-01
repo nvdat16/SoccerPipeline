@@ -1,0 +1,8 @@
+replay: 0 đoạn -> bỏ 0 shot khi nối qua cắt cảnh: []
+[outputs/v2_m05-08/v2_m05-08] enc_split=False XCUT=true
+  545 đoạn -> nối 86 (global; qua lần gặp 0), bỏ mập mờ 18, bỏ đông người 207, khác số 0
+  qua cắt cảnh: 4 lần chuyển shot rộng -> nối 6, bỏ mập mờ 26
+  gặp đồng đội 0 lần, đoạn E gắn lại 0/0
+  detection có số: tự đọc 33.7% + nhờ nối 8.6% + không chắc 0.0% | 33 cầu thủ có số | trùng ID trong 1 frame: 0 | hạ số (chồng thời gian): 10
+  minimap: 42.7% chấm cầu thủ có số áo (58149 chấm)
+  -> outputs/v2_m05-08/v2_m05-08/relink_xcut

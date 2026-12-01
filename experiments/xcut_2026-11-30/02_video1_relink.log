@@ -1,0 +1,13 @@
+[outputs/clip3000_hybrid/clip_3400] enc_split=False 
+  377 đoạn -> nối 64 (global; qua lần gặp 0), bỏ mập mờ 3, bỏ đông người 89, khác số 0
+  gặp đồng đội 0 lần, đoạn E gắn lại 0/0
+  detection có số: tự đọc 32.8% + nhờ nối 4.8% + không chắc 0.0% | 24 cầu thủ có số | trùng ID trong 1 frame: 0 | hạ số (chồng thời gian): 1
+  minimap: 38.5% chấm cầu thủ có số áo (24356 chấm)
+  -> /private/tmp/claude-501/-Users-datnv-Documents-SoccerPipeline/38e51aad-605e-42ca-8c62-8192b0b9cccc/scratchpad/rl_base
+[outputs/clip3000_hybrid/clip_3400] enc_split=False XCUT=true
+  377 đoạn -> nối 70 (global; qua lần gặp 0), bỏ mập mờ 3, bỏ đông người 89, khác số 0
+  qua cắt cảnh: 4 lần chuyển shot rộng -> nối 6, bỏ mập mờ 2
+  gặp đồng đội 0 lần, đoạn E gắn lại 0/0
+  detection có số: tự đọc 32.8% + nhờ nối 6.8% + không chắc 0.0% | 24 cầu thủ có số | trùng ID trong 1 frame: 0 | hạ số (chồng thời gian): 1
+  minimap: 40.8% chấm cầu thủ có số áo (24356 chấm)
+  -> /private/tmp/claude-501/-Users-datnv-Documents-SoccerPipeline/38e51aad-605e-42ca-8c62-8192b0b9cccc/scratchpad/rl_xcut

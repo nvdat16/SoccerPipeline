@@ -128,6 +128,20 @@ class IdentityLinker:
         self.emb = None                   # (frame, track) -> embedding ngoại hình (L2), từ run(..., emb=)
         self.ball_risky = getattr(cfg, "BALL_LINK_RISKY", False)   # True -> số truyền qua nối bóng = 'uncertain'
         self.ball_links = []
+        self.xcut = getattr(cfg, "XCUT", False)
+        self.xcut_max_gap = getattr(cfg, "XCUT_MAX_GAP_S", 30.0)
+        self.xcut_edge = getattr(cfg, "XCUT_EDGE_S", 1.0)
+        self.xcut_pts = getattr(cfg, "XCUT_POS_POINTS", 10)
+        self.xcut_r0 = getattr(cfg, "XCUT_R0", 3.0)
+        self.xcut_spread = getattr(cfg, "XCUT_SPREAD", 0.2)
+        self.xcut_r_max = getattr(cfg, "XCUT_R_MAX", 8.0)
+        self.xcut_shift = getattr(cfg, "XCUT_SHIFT", True)
+        self.xcut_max_shift = getattr(cfg, "XCUT_MAX_SHIFT_M", 12.0)
+        self.xcut_accept = getattr(cfg, "XCUT_ACCEPT", 1.0)
+        self.xcut_ambig = getattr(cfg, "XCUT_AMBIGUITY", 0.3)
+        self.xcut_min_wide = getattr(cfg, "XCUT_MIN_WIDE", 0.5)
+        self.xcut_links = []
+        self.xcut_info = []
 
     # ------------------------------------------------------------------ 1. đoạn
     def _encounters(self, t, frames, positions, by_frame, team_of):
@@ -304,7 +318,7 @@ class IdentityLinker:
         return True
 
     # ------------------------------------------------------------------ 2b''. ghép toàn cục
-    def _solve_global(self, pairs):
+    def _solve_global(self, pairs, accept=None, ambig=None):
         """Ghép cặp (cuối đoạn -> đầu đoạn) tối ưu toàn cục: max Σ (LINK_ACCEPT - chi phí) bằng Hungarian trên
         từng thành phần liên thông của đồ thị ứng viên. Cặp mập mờ = bỏ nó đi thì phương án tốt nhất còn lại kém
         hơn < LINK_AMBIGUITY (cùng nghĩa với 'ứng viên thứ hai gần bằng' của bản tham lam, nhưng có tính tới việc
@@ -331,6 +345,8 @@ class IdentityLinker:
             keep = W[r, c] > 0
             return float(W[r, c][keep].sum()), list(zip(r[keep], c[keep]))
 
+        accept = self.accept if accept is None else accept
+        ambig = self.ambig if ambig is None else ambig
         chosen, n_ambig = [], 0
         for ps in comps.values():
             rows = sorted({p[1] for p in ps})
@@ -339,7 +355,7 @@ class IdentityLinker:
             W = np.zeros((len(rows), len(cols)))
             info = {}
             for c, a, b, sn in ps:
-                W[ri[a], ci[b]] = self.accept - c
+                W[ri[a], ci[b]] = accept - c
                 info[(ri[a], ci[b])] = (c, a, b, sn)
             total, sel = best(W)
             for i, j in sel:
@@ -347,7 +363,7 @@ class IdentityLinker:
                 if not sn and len(ps) > 1:
                     W2 = W.copy()
                     W2[i, j] = 0
-                    if total - best(W2)[0] < self.ambig:
+                    if total - best(W2)[0] < ambig:
                         n_ambig += 1
                         continue
                 chosen.append((c, a, b, sn))
@@ -424,8 +440,103 @@ class IdentityLinker:
         r, c = linear_sum_assignment(C)
         return [(al[i], bl[j], float(C[i, j]), self._ccost[(al[i], bl[j])][1]) for i, j in zip(r, c) if C[i, j] < big]
 
+    # ------------------------------------------------------------------ 2x. nối qua cắt cảnh
+    def _wide_shots(self, segs, shot_of, skip_shots):
+        """Shot 'rộng' (đủ detection có vị trí trên sân), theo thứ tự thời gian -> [(shot, frame đầu, frame cuối có vị trí)]."""
+        n_det, n_pos, f_lo, f_hi = Counter(), Counter(), {}, {}
+        for s in segs:
+            for f in s.frames:
+                n_det[shot_of.get(f, -1)] += 1
+            for f, _, _ in s.pts:
+                k = shot_of.get(f, -1)
+                n_pos[k] += 1
+                f_lo[k] = min(f_lo.get(k, f), f)
+                f_hi[k] = max(f_hi.get(k, f), f)
+        out = [(k, f_lo[k], f_hi[k]) for k in n_pos
+               if k >= 0 and k not in skip_shots and n_pos[k] >= self.xcut_min_wide * n_det[k]
+               and f_hi[k] - f_lo[k] >= 0.5 * self.fps]
+        return sorted(out, key=lambda r: r[1])
+
+    def _xcut_pairs(self, segs, shot_of, skip_shots, succ, pred, chain_num, chain_team):
+        """Cặp ứng viên nối đoạn kết thúc ở cuối shot rộng S1 với đoạn bắt đầu ở đầu shot rộng kế tiếp S2 (giữa là
+        close-up / replay không có vị trí). Bóng chết (lý do thường gặp của cắt cảnh) -> cầu thủ gần như đứng yên,
+        nên KHÔNG ngoại suy vận tốc. Hai shot có phép chiếu khác nhau (+ cả đội có thể cùng dịch) -> ước lượng 1 độ
+        dời chung T cho mọi cầu thủ của lần cắt (bỏ phiếu theo số cặp khớp, XCUT_SHIFT).
+        -> [(chi phí, a, b, cùng số)] (đã ghi self._geo)."""
+        wide = self._wide_shots(segs, shot_of, skip_shots)
+        edge = self.xcut_edge * self.fps
+        pairs = []
+        self.xcut_info = []
+        for (s1, _, e1), (s2, b2, _) in zip(wide, wide[1:]):
+            gap = (b2 - e1) / self.fps
+            if gap > self.xcut_max_gap or gap <= 0:
+                continue
+            A, B = [], []
+            for s in segs:
+                if not s.pts or s.kind != "normal":
+                    continue
+                fa, fb = s.pts[-1][0], s.pts[0][0]
+                if s.idx not in succ and shot_of.get(fa) == s1 and fa >= e1 - edge:
+                    A.append((s, np.median(np.asarray(s.pts[-self.xcut_pts:])[:, 1:], 0)))
+                if s.idx not in pred and shot_of.get(fb) == s2 and fb <= b2 + edge:
+                    B.append((s, np.median(np.asarray(s.pts[:self.xcut_pts])[:, 1:], 0)))
+
+            def grp(s):
+                t = chain_team(s.idx)
+                return ("gk", -1) if s.role == "goalkeeper" else ("p", t)
+
+            def compatible(a, b):
+                # đội phải khớp HẲN (-1 chỉ với -1): khoảng trống dài + bán kính lớn, 'chưa rõ đội' (thường là thủ môn
+                # áo màu riêng) mà cho khớp mọi đội thì nối nhầm thủ môn sang cầu thủ (1_720p phút 5-8: 2/12 lần nối)
+                if grp(a) != grp(b):
+                    return False
+                na, nb = chain_num(a.idx), chain_num(b.idx)
+                return not (na > 0 and nb > 0 and na != nb)
+
+            # độ dời chung: ứng viên = mọi cặp tương thích; điểm = số đoạn A có đoạn B tương thích trong 2 m sau dời
+            T, score0, score = np.zeros(2), 0, 0
+            if self.xcut_shift and A and B:
+                def score_of(t):
+                    return sum(1 for a, pa in A if any(compatible(a, b) and np.linalg.norm(pa + t - pb) < 2.0
+                                                       for b, pb in B))
+                score0 = score_of(np.zeros(2))
+                best = (score0, 0.0, np.zeros(2))
+                for a, pa in A:
+                    for b, pb in B:
+                        t = pb - pa
+                        if np.linalg.norm(t) <= self.xcut_max_shift and compatible(a, b):
+                            sc = score_of(t)
+                            if (sc, -np.linalg.norm(t)) > (best[0], best[1]):
+                                best = (sc, -float(np.linalg.norm(t)), t)
+                score = best[0]
+                if score >= max(3, score0 + 1):       # dời chỉ khi khớp thêm rõ rệt so với không dời
+                    t = best[2]
+                    res = [pb - pa for a, pa in A for b, pb in B
+                           if compatible(a, b) and np.linalg.norm(pa + t - pb) < 2.0]
+                    T = np.median(np.asarray(res), 0) if res else t
+            r = min(self.xcut_r0 + self.xcut_spread * gap, self.xcut_r_max)
+            n = 0
+            for a, pa in A:
+                for b, pb in B:
+                    if not compatible(a, b):
+                        continue
+                    d = float(np.linalg.norm(pa + T - pb))
+                    if d > r:
+                        continue
+                    na = chain_num(a.idx)
+                    same = na > 0 and na == chain_num(b.idx)
+                    cost = d / r - (0.5 if same else 0.0)
+                    pairs.append((cost, a.idx, b.idx, same))
+                    self._geo[(a.idx, b.idx)] = (round(gap, 2), round(d, 1), round(r, 1), None, None, False)
+                    n += 1
+            self.xcut_info.append({"from_shot": s1, "to_shot": s2, "end_frame": int(e1), "start_frame": int(b2),
+                                   "gap_s": round(gap, 2), "n_end": len(A), "n_start": len(B),
+                                   "shift_m": [round(float(v), 1) for v in T], "shift_votes": [score0, score],
+                                   "radius_m": round(r, 1), "candidates": n})
+        return pairs
+
     # ------------------------------------------------------------------ 3-4. ghép + định danh
-    def run(self, dets, positions, team_of, roles, reads, emb=None, bridges=None):
+    def run(self, dets, positions, team_of, roles, reads, emb=None, bridges=None, shot_of=None, skip_shots=()):
         """dets: [(frame, track)], positions: {(frame, track): (x, y)} (m), team_of: {(frame, track): đội},
         roles: {track: role}, reads: [(frame, track, label, prob)],
         emb: {(frame, track): embedding re-ID} (tuỳ chọn) -> phân định cặp nối trong đám đông,
@@ -601,6 +712,25 @@ class IdentityLinker:
                     continue
                 link(a, b, c, (a, b) in self._reid_pairs, "reid" if (a, b) in self._reid_pairs else None)
 
+        # 2x. nối qua cắt cảnh: shot rộng -> (close-up / replay) -> shot rộng kế tiếp (XCUT; cần shot_of)
+        self.xcut_links = []
+        n_xcut_ambig = 0
+        if self.xcut and shot_of:
+            def chain_team_of(i):
+                tv = Counter()
+                r = root(i)
+                for s in segs:
+                    if s.team >= 0 and root(s.idx) == r:
+                        tv[s.team] += len(s.frames)
+                return tv.most_common(1)[0][0] if tv else -1
+
+            xp = self._xcut_pairs(segs, shot_of, set(skip_shots), succ, pred, lambda i: chain_number(root(i)),
+                                  chain_team_of)
+            chosen, n_xcut_ambig = self._solve_global(xp, self.xcut_accept, self.xcut_ambig)
+            for c, a, b, sn in chosen:
+                if link(a, b, c, False, "xcut"):
+                    self.xcut_links.append(self.links[-1])
+
         if self.enc_split:
             attach_enc(both=True)
 
@@ -717,7 +847,9 @@ class IdentityLinker:
                  "dets_read": sum(1 for v in out.values() if v[2] == "read"),
                  "dets_linked": sum(1 for v in out.values() if v[2] == "linked"),
                  "dets_total": len(out), "dup_frame_ids": dup,
-                 "ball_bridges": dict(n_ball), "links_ball": n_ball.get("linked", 0)}
+                 "ball_bridges": dict(n_ball), "links_ball": n_ball.get("linked", 0),
+                 "links_xcut": len(self.xcut_links), "xcut_skipped_ambiguous": n_xcut_ambig,
+                 "xcut_transitions": self.xcut_info}
         for p in players.values():
             p["tracks"] = sorted(p["tracks"])
         return out, players, stats

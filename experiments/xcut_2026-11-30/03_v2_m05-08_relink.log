@@ -1,0 +1,22 @@
+[outputs/v2_m05-08/v2_m05-08] enc_split=False 
+  545 đoạn -> nối 80 (global; qua lần gặp 0), bỏ mập mờ 18, bỏ đông người 207, khác số 0
+  gặp đồng đội 0 lần, đoạn E gắn lại 0/0
+  detection có số: tự đọc 33.7% + nhờ nối 7.5% + không chắc 0.0% | 33 cầu thủ có số | trùng ID trong 1 frame: 0 | hạ số (chồng thời gian): 10
+  minimap: 41.7% chấm cầu thủ có số áo (58149 chấm)
+  -> outputs/v2_m05-08/v2_m05-08/relink_base
+replay: 0 đoạn -> bỏ 0 shot khi nối qua cắt cảnh: []
+[outputs/v2_m05-08/v2_m05-08] enc_split=False XCUT=true
+  545 đoạn -> nối 92 (global; qua lần gặp 0), bỏ mập mờ 18, bỏ đông người 207, khác số 0
+  qua cắt cảnh: 4 lần chuyển shot rộng -> nối 12, bỏ mập mờ 24
+  gặp đồng đội 0 lần, đoạn E gắn lại 0/0
+  detection có số: tự đọc 33.4% + nhờ nối 9.2% + không chắc 0.0% | 33 cầu thủ có số | trùng ID trong 1 frame: 0 | hạ số (chồng thời gian): 11
+  minimap: 42.8% chấm cầu thủ có số áo (58149 chấm)
+  -> outputs/v2_m05-08/v2_m05-08/relink_xcut
+replay: 0 đoạn -> bỏ 0 shot khi nối qua cắt cảnh: []
+[outputs/v2_m05-08/v2_m05-08] enc_split=False XCUT=true XCUT_SHIFT=false
+  545 đoạn -> nối 91 (global; qua lần gặp 0), bỏ mập mờ 18, bỏ đông người 207, khác số 0
+  qua cắt cảnh: 4 lần chuyển shot rộng -> nối 11, bỏ mập mờ 20
+  gặp đồng đội 0 lần, đoạn E gắn lại 0/0
+  detection có số: tự đọc 33.5% + nhờ nối 8.7% + không chắc 0.0% | 33 cầu thủ có số | trùng ID trong 1 frame: 0 | hạ số (chồng thời gian): 11
+  minimap: 42.7% chấm cầu thủ có số áo (58149 chấm)
+  -> outputs/v2_m05-08/v2_m05-08/relink_xcut_noshift

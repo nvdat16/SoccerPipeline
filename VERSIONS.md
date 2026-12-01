@@ -11,6 +11,7 @@ Chi tiết cách dùng xem [README.md](README.md).
 | v3 | 18/11 | `717ad8f` | Minimap 2D: cắt cảnh, calibration sân, chiếu cầu thủ lên sân |
 | v4 | 19/11 | `c81ad73` | Chia đội theo màu áo |
 | v5 | 20/11 | `2c33f2f`, `3f31a34` | Định danh cầu thủ trên minimap, tinh chỉnh tracker, công cụ đánh giá |
+| **v6 (hiện tại)** | 25/11–01/12 | `043f9fe` + chưa commit | **Detector best.pt + crop hybrid (mặc định)**, chấm bằng nhãn thật, PnLCalib MV, nối qua cắt cảnh (tắt) |
 
 Video dùng để đo:
 - `liver-mu.mp4`: Liverpool đỏ / MU trắng, dùng 1500–2500 frame đầu.
@@ -52,7 +53,7 @@ video ─► YOLO11m-pose (COCO: detect người + 17 keypoint) ─► ByteTrack
 - `--torso-mode bbox`: cắt thân áo theo tỉ lệ bbox (`0.22 0.20 0.78 0.52`), không cần model pose.
 - Tự chọn class cầu thủ theo tên (`player`, `goalkeeper`, `person`...).
 - `tools/diagnose.py`: chạy mọi bước trên mọi cầu thủ, ghi `attempts.csv` để tìm vì sao số rõ mà không nhận.
-- Script cho từng luồng (`run_bbox.sh`, `run_pose.sh`, `run_coco.sh`, `compare.sh`...).
+- Script cho từng luồng (`run_bbox.sh`, `run_pose.sh`, `run_coco.sh`, `compare.sh`...; từ v6 nằm ở `scripts/legacy/`).
 
 **Kết quả**
 
@@ -170,6 +171,52 @@ legibility 7.3%, PARSeq 2.8%.
   cùng lúc.
 - Đổi ID giữa 2 cầu thủ **cùng đội** vẫn làm lẫn phiếu bầu số áo.
 - Embedding re-ID không được lưu ra file: muốn so sánh bật/tắt `--reid` phải chạy lại cả video.
+
+---
+
+## v6: detector cảnh cận + crop hybrid, chấm bằng nhãn thật (25/11–01/12) — PHIÊN BẢN HIỆN TẠI
+
+Chạy: `bash scripts/run_best.sh <video>` (thêm `MINIMAP=1` cho minimap), hoặc `python run.py --source <video>`
+(config.py đã đặt sẵn cấu hình này). Các luồng v2–v5 chuyển vào `scripts/legacy/`.
+
+```
+video ─► best.pt ─► bỏ box trùng khác class ─► ByteTrack ─► crop thân áo hybrid ─► legibility ─► PARSeq ─► bỏ phiếu
+                                                         (pose khi box ≥ 200px)
+      [--minimap] ─► PnLCalib MV ─► kiểm tra H (lật gương, nhảy) ─► optical flow ─► vị trí ─► nối định danh
+```
+
+**Cải tiến**
+- `best.pt`: train lại yolo26s có ảnh cảnh cận. Recall box ≥ 250px 0.16 → 0.68 (video1, so với COCO-person).
+- `pipeline/dedup.py`: bỏ box trùng một người giữa 2 class (YOLO26 không có NMS giữa các class).
+- `TORSO_MODE = "hybrid"`: box nhỏ cắt theo tỉ lệ bbox, box ≥ 200px hoặc chạm đáy frame cắt theo vai/hông.
+- Chấm bằng nhãn thật: `tools/label_jerseys.py` + `tools/score_jerseys.py`, 100 track video1 gán nhãn tay.
+- `tools/benchmark.py`: thời gian xử lý đoạn 1 / 5 / 10 s, có và không có minimap.
+- `pitch.py _orient`: phát hiện homography lật gương và lật lại (`PITCH_MIRROR`).
+- PnLCalib chuyển từ SV sang MV (multi-view).
+- `--xcut` (tắt mặc định): nối định danh qua cắt cảnh giữa 2 shot rộng; `tools/replay_flags.py` loại replay.
+
+**Kết quả**
+
+| Cấu hình (video1, 45 track có nhãn số) | Precision | Recall | Track đúng |
+|---|---|---|---|
+| v5: yolo26s-soccer + bbox | 64.5% | 49.8% | 22 |
+| best.pt + bbox | 61.0% | 53.8% | 22 |
+| **v6: best.pt + hybrid** | **63.8%** | **56.5%** | **24** |
+
+- Cảnh cận (box ≥ 150px): precision / recall 30.3% / 16.7% → 87.4% / 52.4% (so với best.pt + bbox).
+- Tốc độ Mac M1: khoảng 10–11 fps không minimap, khoảng 4 fps có minimap (`experiments/benchmark_2026-11-28`).
+- PnLCalib MV so với SV: có H ở 184 so với 165 trên 480 frame mẫu; trên camera chính kết quả như nhau
+  (`experiments/calib_mv_2026-12-01`).
+- Nối qua cắt cảnh: 18 lần nối trên 3 đoạn, không lần nào sai khi xem bằng mắt, nhưng chỉ thêm khoảng 1 điểm độ phủ
+  (`experiments/xcut_2026-11-30`).
+
+**Thử và bỏ:** bỏ legibility cho box to (PARSeq đọc ra số trên logo), nối qua cắt cảnh bằng người giữ bóng
+(`experiments/ball_bridge_2026-11-28`), re-ID SportsMOT / SoccerNet cho chỗ đứt thật (`experiments/reid_2026-11-25`).
+
+**Hạn chế**
+- Khoảng 1/3 detection có số đang mang số sai, chủ yếu do PARSeq đọc nhầm (11→10, 13→10, 18→28).
+- Tracker đổi ID giữa 2 người làm lẫn phiếu bầu (3/12 track sai).
+- Calibration chỉ phủ 20–68% frame tuỳ đoạn video. MV trả về H sai ở camera thấp cạnh khung thành.
 
 ---
 

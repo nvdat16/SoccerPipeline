@@ -32,7 +32,8 @@ Hoặc chạy bằng lệnh:
 git clone https://github.com/nvdat16/SoccerPipeline.git
 cd SoccerPipeline
 bash scripts/setup.sh                                   # pip install + tải weights
-bash scripts/run_bbox.sh /kaggle/input/<dataset>/match.mp4 /kaggle/working/outputs
+bash scripts/run_best.sh /kaggle/input/<dataset>/match.mp4 /kaggle/working/outputs            # số áo
+MINIMAP=1 bash scripts/run_best.sh /kaggle/input/<dataset>/match.mp4 /kaggle/working/outputs  # + minimap
 ```
 
 ## Scripts cho từng luồng
@@ -43,17 +44,18 @@ Biến môi trường: `MAX_FRAMES` (test nhanh), `DEVICE`, `MODELS_DIR`, `PYTHO
 | Script | Luồng | Khi nào dùng |
 |---|---|---|
 | `setup.sh` | cài requirements + tải weights | 1 lần sau khi clone |
-| **`run_bbox.sh`** | yolo26s-soccer → legibility → crop theo bbox → PARSeq | **mặc định / khuyến nghị** |
-| `run_pose.sh` | yolo26s-soccer → legibility → yolo26n-pose (vai/hông) → PARSeq | giống paper; `POSE_MODEL=...` để đổi model pose |
-| `run_coco.sh` | yolo11m-pose COCO (detect + keypoints) | khi cần bắt cầu thủ ở cảnh cận; lẫn khán giả |
-| `run_no_legibility.sh` | bbox, bỏ legibility, lưu crop | chỉ để debug — PARSeq bịa số |
-| **`run_minimap.sh`** | bbox + **minimap 2D** (vị trí cầu thủ trên sân, có số áo) | xem [Minimap](#minimap-2d) |
-| `compare.sh` | chạy các luồng trên + in bảng so sánh | chọn luồng cho video mới; `CASES="bbox pose"` |
+| **`run_best.sh`** | **best.pt → bỏ box trùng → ByteTrack → crop thân áo hybrid → legibility → PARSeq** | **mặc định, tốt nhất** (precision 63.8% / recall 56.5% trên 45 track gán nhãn) |
+| `MINIMAP=1 run_best.sh` | như trên + **minimap 2D** (PnLCalib MV) + nối định danh | cần vị trí cầu thủ trên sân; chậm hơn ~2.7 lần |
+| `compare.sh` | chạy nhiều luồng + in bảng so sánh | `CASES="best bbox"` |
 | `diagnose.sh` | chạy mọi bước trên mọi cầu thủ, ghi `attempts.csv` | tìm vì sao số rõ mà không nhận; `EVERY`, `START` |
+| `legacy/run_*.sh` | các luồng **cũ** (yolo26s-soccer, crop bbox/pose, COCO, bỏ legibility) | chỉ để tái lập phiên bản cũ / debug, xem `scripts/legacy/README.md` |
+
+`run.py` không truyền tham số cũng chạy cấu hình tốt nhất (config.py: `DET_MODEL` = best.pt, `TORSO_MODE` = hybrid).
+Cấu hình thực sự đã chạy được ghi trong `timing.json` → `config` của mỗi output.
 
 ```bash
-MAX_FRAMES=750 bash scripts/run_bbox.sh match.mp4 outputs/bbox --save-crops
-MAX_FRAMES=2500 bash scripts/compare.sh match.mp4 outputs/compare
+MAX_FRAMES=750 bash scripts/run_best.sh match.mp4 outputs/best --save-crops
+CASES="best bbox" MAX_FRAMES=2500 bash scripts/compare.sh match.mp4 outputs/compare
 START=600 MAX_FRAMES=200 EVERY=5 bash scripts/diagnose.sh match.mp4
 ```
 
@@ -225,14 +227,14 @@ Hai backend calibration (`--calib`):
 | Model | [PnLCalib](https://github.com/mguti97/PnLCalib): 2 HRNet-w48, 57 điểm mốc + 23 vạch có tên, train SoccerNet | YOLOv8x-pose 32 điểm ([roboflow/sports](https://github.com/roboflow/sports)) |
 | Cảnh zoom gần vòng cấm | đúng | **sai**: nhầm vạch 16.5 m + cung phạt đền thành vạch giữa sân + vòng tròn giữa -> cầu thủ gần khung thành bị đặt ra giữa sân |
 | Tốc độ | ~0.8 s/lần trên M1 (MPS); nhanh hơn nhiều trên T4 (fp16) -> mặc định đo mỗi 5 frame | ~80 ms/lần trên M1, đo mọi frame |
-| Weights | `pnlcalib_SV_kp.pth` + `pnlcalib_SV_lines.pth` (~265 MB mỗi file, GitHub release) | `football-pitch-detection.pt` (140 MB, Google Drive) |
+| Weights | `pnlcalib_MV_kp.pth` + `pnlcalib_MV_lines.pth` (multi-view, mặc định; bản SV vẫn tải được) (~265 MB mỗi file, GitHub release) | `football-pitch-detection.pt` (140 MB, Google Drive) |
 
 So sánh trên `video1.mp4` (đoạn 60 s tấn công khung thành phải): thủ môn đứng sát khung thành phải, PnLCalib đặt ở
 x = 102.3 m (vạch cầu môn ở 105 m), Roboflow đặt ở x = 67.5 m. 7/8 frame kiểm tra gần vòng cấm Roboflow chiếu sai.
 
 ```bash
-MAX_FRAMES=1500 bash scripts/run_minimap.sh match.mp4 outputs/minimap --pitch-debug   # kiểm tra trước
-bash scripts/run_minimap.sh match.mp4 outputs/minimap --minimap-video
+MINIMAP=1 MAX_FRAMES=1500 bash scripts/run_best.sh match.mp4 outputs/minimap --pitch-debug   # kiểm tra trước
+MINIMAP=1 bash scripts/run_best.sh match.mp4 outputs/minimap --minimap-video
 ```
 
 | Flag | Mặc định | Ý nghĩa |
@@ -392,7 +394,7 @@ nhóm "box to chưa có số" đo bỏ sót của lần chạy đó; các lần 
 ## Cấu trúc
 ```
 run.py                  # entry point: analyse (pass 1) + render (pass 2)
-scripts/                # setup.sh, run_*.sh cho từng luồng, compare.sh, diagnose.sh
+scripts/                # setup.sh, run_best.sh (mặc định), compare.sh, diagnose.sh, legacy/ (luồng cũ)
 tools/diagnose.py       # chẩn đoán từng bước trên mọi cầu thủ
 tools/far_report.py     # đo tracking/định danh theo kích thước box, lần gặp đồng đội, recall box nhỏ (tile)
 tools/relink.py         # chạy lại bước định danh từ CSV (không GPU) để thử tham số
@@ -432,7 +434,7 @@ third_party/pnlcalib/   # PnLCalib, chỉ phần inference (GPL-2.0-or-later)
   (chia đội + `--link`). Đổi ID giữa 2 cầu thủ **cùng đội** thì phiếu bầu số áo vẫn bị lẫn.
 - Số áo cần đủ lớn: góc quay broadcast xa thường chỉ đọc được khi camera zoom gần.
 - `yolo26s-soccer` gần như **không detect được cầu thủ ở cảnh cận** (box > ~300px) — đúng lúc số áo rõ nhất.
-  Dùng `run_coco.sh` cho cảnh cận, hoặc fine-tune thêm ảnh cận.
+  Đã xử lý bằng best.pt (train lại có ảnh cận, mặc định từ 2026-11-25).
 - PARSeq có xu hướng bịa "10" khi số mờ hoặc crop lẫn logo; legibility giúp chặn phần lớn.
 
 ## License

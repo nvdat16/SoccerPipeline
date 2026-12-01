@@ -119,8 +119,9 @@ class PitchCalibrator:
 
     def __init__(self, model_path, device, cfg: PitchConfig, imgsz=640, det_conf=0.3, kpt_conf=0.5,
                  ransac_m=1.0, max_reproj_m=1.0, min_inliers=4, max_jump_m=5.0, ema=0.5,
-                 max_flow_frames=50, switch_after=12, pnl=None, max_reproj_px=8.0):
-        """pnl: PnLCalibModel (pipeline/calib_pnl.py) -> dùng nó thay cho model 32 điểm Roboflow."""
+                 max_flow_frames=50, switch_after=12, pnl=None, max_reproj_px=8.0, mirror="flip"):
+        """pnl: PnLCalibModel (pipeline/calib_pnl.py) -> dùng nó thay cho model 32 điểm Roboflow.
+        mirror: H đo được bị lật gương (xem _orient) -> 'flip' lật lại x -> L - x, 'reject' bỏ, 'off' không kiểm tra."""
         from ultralytics import YOLO
         self.pnl, self.max_reproj_px = pnl, max_reproj_px
         self.model = YOLO(str(model_path)) if model_path is not None and pnl is None else None
@@ -129,6 +130,8 @@ class PitchCalibrator:
         self.ransac_m, self.max_reproj_m, self.min_inliers = ransac_m, max_reproj_m, min_inliers
         self.max_jump_m, self.ema, self.max_flow_frames = max_jump_m, ema, max_flow_frames
         self.switch_after = switch_after
+        self.mirror = mirror
+        self.n_mirror = 0          # số lần đo bị lật gương (đã lật lại / bỏ)
         self.V = cfg.vertices.astype(np.float64)
         self.reset()
 
@@ -148,8 +151,10 @@ class PitchCalibrator:
                 H = self._normalise(H, frame.shape)
                 if H is None or info.get("rep_err_px", np.inf) > self.max_reproj_px:
                     H = None
-                elif not self.plausible(H, frame.shape):
-                    H, info["rejected"] = None, "implausible"
+                else:
+                    H = self._orient(H, frame.shape, info)
+                    if H is not None and not self.plausible(H, frame.shape):
+                        H, info["rejected"] = None, "implausible"
             return H, info
         t0 = time.perf_counter()
         xy, conf = self.keypoints(frame)
@@ -192,9 +197,32 @@ class PitchCalibrator:
         if info["err_m"] > self.max_reproj_m:
             return None, info
         H = self._normalise(H, shape)
+        if H is not None:
+            H = self._orient(H, shape, info)
         if H is None or not self.plausible(H, shape):
             return None, info
         return H, info
+
+    def _orient(self, H, shape, info):
+        """Camera thật nhìn mặt sân từ trên xuống không bao giờ cho ảnh gương: ánh xạ ảnh -> sân luôn giữ chiều
+        (định thức Jacobian > 0 với trục sân x dọc, y ngang như PitchConfig; đúng cho mọi góc máy, kể cả góc ngược
+        và sau khung thành vì đó là phép quay). H lật gương = model nhầm tên điểm mốc trái <-> phải (video1, 2026-11-30:
+        PnLCalib đặt cảnh giao bóng ở x~81 trong 208 frame). Sân đối xứng qua vạch giữa -> lật lại x -> L - x."""
+        if self.mirror == "off":
+            return H
+        h, w = shape[:2]
+        c = np.array([(w / 2, 0.75 * h), (w / 2 + 10, 0.75 * h), (w / 2, 0.75 * h + 10)])
+        q, _ = project(H, c)
+        du, dv = q[1] - q[0], q[2] - q[0]
+        if du[0] * dv[1] - du[1] * dv[0] > 0:
+            return H
+        self.n_mirror += 1
+        info["mirrored"] = True
+        if self.mirror == "reject":
+            info["rejected"] = "mirror"
+            return None
+        R = np.array([[-1.0, 0, self.cfg.length], [0, 1, 0], [0, 0, 1]])
+        return self._normalise(R @ H, shape)
 
     @staticmethod
     def _normalise(H, shape):

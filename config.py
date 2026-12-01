@@ -13,8 +13,11 @@ PARSEQ_DIR = ROOT / "third_party" / "parseq"
 # Detector + tracker. Nếu là model *-pose thì keypoints có sẵn luôn, khỏi chạy pose riêng.
 # Có thể thay bằng model detect cầu thủ tự train (vd yolo26s-soccer.pt).
 # Mặc định: detector bóng đá tự train (có trong repo); không có thì dùng YOLO COCO pose.
-_SOCCER_DET = ROOT / "yolo26s-soccer.pt"    # classes: 0 ball, 1 goalkeeper, 2 player, 3 referee
-DET_MODEL = str(_SOCCER_DET) if _SOCCER_DET.exists() else "yolo11m-pose.pt"
+# best.pt (2026-11-25, train lại có ảnh cảnh cận): recall box >= 250px 0.16 -> 0.68 so với yolo26s-soccer.pt (cũ).
+# Cùng 4 class: 0 ball, 1 goalkeeper, 2 player, 3 referee. Không có thì lùi về model cũ, rồi YOLO COCO pose.
+_BEST_DET = ROOT / "best.pt"
+_SOCCER_DET = ROOT / "yolo26s-soccer.pt"
+DET_MODEL = str(_BEST_DET if _BEST_DET.exists() else _SOCCER_DET if _SOCCER_DET.exists() else "yolo11m-pose.pt")
 POSE_MODEL = "yolo26n-pose.pt"          # chỉ dùng khi --torso-mode pose và DET_MODEL không phải model pose
 # Class cầu thủ được chọn THEO TÊN trong model.names (không dùng id cứng: model tự train
 # thường có 0 = ball). COCO -> 'person'; model bóng đá -> 'player', 'goalkeeper'.
@@ -31,8 +34,12 @@ STR_FILE = "parseq_epoch=24-step=2575-val_accuracy=95.6044-val_NED=96.3255.ckpt"
 # Minimap: calibration camera <-> sân
 #   pnlcalib: PnLCalib (HRNet keypoints 57 + vạch có tên 23, train SoccerNet) — mặc định
 #   roboflow: YOLOv8x-pose 32 điểm (nhanh hơn nhưng nhầm vòng cấm thành giữa sân khi camera zoom gần)
-PNL_KP_FILE = "pnlcalib_SV_kp.pth"
-PNL_LINE_FILE = "pnlcalib_SV_lines.pth"
+# MV (multi-view, mặc định từ 2026-12-01) vs SV: trên 480 frame mẫu của 1_720p (tools/calib_compare.py,
+# experiments/calib_mv_2026-12-01): frame cả 2 có H lệch nhau trung vị 0.25 m (camera chính như nhau); MV có H thêm
+# 19 frame (SV 165 -> MV 184): 13 frame góc sau khung thành / trên cao lúc đá phạt đền ĐÚNG khi xem vạch chiếu ngược,
+# 6 frame camera thấp cạnh khung thành (phạt góc) phần lớn SAI và lỗi reprojection không phân biệt được (1.3-2.1 px).
+PNL_KP_FILE = "pnlcalib_MV_kp.pth"
+PNL_LINE_FILE = "pnlcalib_MV_lines.pth"
 PITCH_FILE = "football-pitch-detection.pt"
 
 # Weights của paper (Koshkina & Elder, CVPRW 2024) — fine-tune trên SoccerNet
@@ -42,8 +49,9 @@ MODEL_URLS = {
     STR_FILE: "https://drive.google.com/uc?id=1uRln22tlhneVt3P6MePmVxBWSLMsL3bm",
     PITCH_FILE: "https://drive.google.com/uc?id=1Ma5Kt86tgpdjCTKfum79YMgNnSjcoOyf",
     # PnLCalib v1.0.0 (https://github.com/mguti97/PnLCalib), weights CC BY 4.0, ~265 MB mỗi file
-    PNL_KP_FILE: "https://github.com/mguti97/PnLCalib/releases/download/v1.0.0/SV_kp",
-    PNL_LINE_FILE: "https://github.com/mguti97/PnLCalib/releases/download/v1.0.0/SV_lines",
+    PNL_KP_FILE: "https://github.com/mguti97/PnLCalib/releases/download/v1.0.0/MV_kp",
+    PNL_LINE_FILE: "https://github.com/mguti97/PnLCalib/releases/download/v1.0.0/MV_lines",
+    # bản SV (single-view, mặc định cũ): .../v1.0.0/SV_kp và .../v1.0.0/SV_lines -> models/pnlcalib_SV_{kp,lines}.pth
     # OSNet-AIN x1.0 train MSMT17 (model zoo của deep-person-reid / torchreid, MIT) — chỉ cần với --reid
     "osnet_ain_x1_0_msmt17.pt": "https://drive.google.com/uc?id=1SigwBE6mPdqiJMqhuIY4aqC7--5CsMal",
     # OSNet x1.0 của Deep-EIoU (Huang et al., WACVW 2024), fine-tune trên crop cầu thủ SportsMOT (sports_model.pth.tar-60;
@@ -116,6 +124,9 @@ PITCH_MAX_JUMP_M = 5.0                  # H mới lệch H dự đoán > N mét 
 PITCH_SWITCH_AFTER = 12                 # ...trừ khi các lần đo trong N frame liên tiếp cùng chỉ về vị trí mới
 PITCH_EMA = 0.5                         # trọng số H đo được khi trộn với H dự đoán từ optical flow
 PITCH_MAX_FLOW_FRAMES = 50              # nối bằng optical flow tối đa N frame (~2 s) khi thiếu điểm mốc
+# H đo được bị lật gương (định thức âm: model nhầm điểm mốc trái <-> phải; camera thật không cho ảnh gương)
+#   'flip' = lật lại x -> dài sân - x (mặc định), 'reject' = bỏ lần đo, 'off' = không kiểm tra
+PITCH_MIRROR = "flip"
 PITCH_OUTSIDE_M = 3.0                   # cầu thủ chiếu ra ngoài sân quá N mét -> bỏ (ghế dự bị, khán đài)
 MINIMAP_WIDTH = 420                     # px
 MINIMAP_POS = "bottom-right"            # bottom-left | bottom-center | bottom-right | top-left | ...
@@ -182,6 +193,23 @@ ENC_SPLIT = False                       # mặc định tắt: trên clip_3400 k
 # TẮT mặc định (thử 2026-11-28 trên clip 3000 frame của video1, experiments/ball_bridge_2026-11-28/RESULTS.md):
 # 22 cắt cảnh, ngưỡng chuẩn -> 0 cặp; ngưỡng nới -> 8 cặp, chỉ 2 đúng (và đúng nhờ may), minimap 38.5% -> 37.5%.
 # Broadcast này cắt sang close-up khi bóng ĐÃ chết (phạm lỗi, ăn mừng); detector bóng nhầm logo CLB trên ngực áo.
+# --xcut (cần --minimap --link): nối định danh QUA CẮT CẢNH giữa 2 shot rộng liên tiếp (giữa là close-up / replay không
+# có phép chiếu). Cắt cảnh thường xảy ra khi bóng chết -> cầu thủ gần như đứng yên: ghép theo vị trí trên sân, không
+# ngoại suy vận tốc; 1 độ dời chung cho cả lần cắt (phép chiếu 2 shot lệch nhau / cả đội cùng dịch).
+# CHỈ đúng với broadcast liên tục: video highlight (video1) nhảy thời gian ở cắt cảnh -> vị trí vô nghĩa.
+XCUT = False
+XCUT_MAX_GAP_S = 30.0                   # 2 shot rộng cách nhau tối đa N giây
+XCUT_EDGE_S = 1.0                       # đoạn kết thúc trong N giây cuối shot trước / bắt đầu trong N giây đầu shot sau
+XCUT_POS_POINTS = 10                    # vị trí = trung vị N điểm cuối / đầu đoạn
+XCUT_R0 = 3.0                           # bán kính cho phép (m) ...
+XCUT_SPREAD = 0.2                       # ... + N m mỗi giây khoảng trống (bóng chết: đi bộ chậm)
+XCUT_R_MAX = 8.0
+XCUT_SHIFT = True                       # ước lượng độ dời chung của cả lần cắt
+XCUT_MAX_SHIFT_M = 12.0
+XCUT_ACCEPT = 1.0                       # nối cặp có chi phí (khoảng cách / bán kính) < N
+XCUT_AMBIGUITY = 0.3                    # bỏ cặp mà phương án không có nó chỉ kém < N
+XCUT_MIN_WIDE = 0.5                     # shot rộng = >= N detection có vị trí trên sân
+
 BALL = False
 BALL_MODEL = "yolo26s-soccer.pt"        # model cũ: bắt bóng ở 38-43% frame (conf>=0.3) so với 32-33% của best.pt
 BALL_CONF = 0.25
