@@ -221,3 +221,12 @@ BALL_MIN_FRAMES = 3                     # cần >= N frame giữ bóng trong c�
 BALL_MIN_SHARE = 0.6                    # và chiếm >= tỉ lệ này số frame có người giữ bóng của cửa sổ
 BALL_MIN_SHOT_S = 0.4                   # shot ngắn hơn (chớp / chuyển cảnh) -> bỏ
 BALL_LINK_RISKY = False                 # True -> số áo truyền qua nối bóng đánh dấu 'uncertain' ('?')
+
+# ---------------------------------------------------------------- xuất video kết quả
+# Frame được ghi thẳng vào ffmpeg qua pipe (1 lần encode, chạy song song với vòng render).
+#   auto = thử h264_nvenc (GPU NVIDIA) rồi libx264; không có ffmpeg -> mp4v (cv2, trình duyệt không xem được)
+VIDEO_ENCODER = "auto"                  # auto | h264_nvenc | libx264 | mp4v
+VIDEO_ENCODER_ARGS = {
+    "h264_nvenc": ["-c:v", "h264_nvenc", "-preset", "p4", "-cq", "23"],
+    "libx264": ["-c:v", "libx264", "-preset", "veryfast", "-crf", "23"],
+}

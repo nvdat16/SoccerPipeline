@@ -17,9 +17,11 @@ homography ảnh->sân, chiếu chân cầu thủ lên sân (mét); cuối cùng
 """
 import argparse
 import csv
+import functools
 import json
 import shutil
 import subprocess
+import tempfile
 import time
 from collections import defaultdict
 from pathlib import Path
@@ -90,6 +92,8 @@ def parse_args(argv=None):
     ap.add_argument("--max-frames", type=int, default=0, help="0 = toàn bộ video")
     ap.add_argument("--device", default="auto", help="auto | cuda | mps | cpu")
     ap.add_argument("--no-video", action="store_true", help="không render video kết quả")
+    ap.add_argument("--encoder", choices=["auto", "h264_nvenc", "libx264", "mp4v"], default=config.VIDEO_ENCODER,
+                    help="encoder video kết quả (auto: h264_nvenc nếu GPU NVIDIA hỗ trợ, không thì libx264)")
     ap.add_argument("--save-crops", action="store_true", help="lưu crop thân áo + số đọc được (debug)")
     ap.add_argument("--link", action=argparse.BooleanOptionalAction, default=True,
                     help="(cần --minimap) nối các đoạn track thành 1 cầu thủ theo vị trí/vận tốc/hướng trên sân, "
@@ -526,12 +530,10 @@ class PlayerJerseyPipeline:
         team_of, palette = team_of or {}, palette or {}
         det_num, det_src = numbers                    # (frame, track) -> số áo, nguồn ('read' | 'linked' | '')
         mm = MinimapRenderer(self.pitch_cfg, config.MINIMAP_WIDTH, palette=palette) if positions is not None else None
-        tmp = dst.with_suffix(".tmp.mp4")
         t0 = time.perf_counter()
         n = 0
-        writer = cv2.VideoWriter(str(tmp), cv2.VideoWriter_fourcc(*"mp4v"), fps, size)
-        mm_tmp = dst.with_name(f"{src.stem}_minimap.tmp.mp4")
-        mm_writer = (cv2.VideoWriter(str(mm_tmp), cv2.VideoWriter_fourcc(*"mp4v"), fps, mm.size)
+        writer = VideoSink(dst, fps, size, a.encoder)
+        mm_writer = (VideoSink(dst.with_name(f"{src.stem}_minimap.mp4"), fps, mm.size, a.encoder)
                      if mm is not None and a.minimap_video else None)
         last_dots, stale_n = [], 0
         for idx, frame in tqdm(read_frames(src, a.max_frames), total=None, desc="render"):
@@ -584,13 +586,12 @@ class PlayerJerseyPipeline:
                     mm_writer.write(img)
             writer.write(frame)
             n += 1
-        writer.release()
-        if mm_writer is not None:
-            mm_writer.release()
+        # "9." gồm cả thời gian chờ ffmpeg nhận frame (encode chạy song song); "10." = chờ encode nốt phần còn lại
         prof.add("9. render video", (time.perf_counter() - t0) * 1000, n_items=n)
-        out = [to_h264(tmp, dst, prof)]
-        if mm_writer is not None:
-            out.append(to_h264(mm_tmp, dst.with_name(f"{src.stem}_minimap.mp4"), prof))
+        with prof("10. ffmpeg -> H.264", n_items=1):
+            out = [writer.close()]
+            if mm_writer is not None:
+                out.append(mm_writer.close())
         return out
 
     # ------------------------------------------------------------------ run
@@ -811,7 +812,8 @@ class PlayerJerseyPipeline:
                             "conf": a.conf, "tile": a.tile, "enc_split": a.enc_split,
                             "link_solver": a.link_solver, "reid": a.reid, "xcut": a.xcut,
                             "calib": (f"{a.calib}:{config.PNL_KP_FILE}" if a.calib == "pnlcalib" else a.calib)
-                            if a.minimap else None}
+                            if a.minimap else None,
+                            "encoder": None if a.no_video else pick_encoder(a.encoder)}
         StepTimer.print_table(timing)
         print(f"  analyse (pass 1, không tính render): {timing['analyse_fps']} fps")
         with open(out_dir / "timing.json", "w") as f:
@@ -832,17 +834,78 @@ def minimap_summary(geo) -> dict:
             "pct_cut_off": pct(geo["cut_off"], p)}
 
 
-def to_h264(tmp: Path, dst: Path, prof: StepTimer) -> Path:
-    """mp4v không xem được trong trình duyệt/notebook -> chuyển sang H.264 nếu có ffmpeg."""
-    if shutil.which("ffmpeg"):
-        with prof("10. ffmpeg -> H.264", n_items=1):
-            subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(tmp), "-c:v", "libx264",
-                            "-pix_fmt", "yuv420p", "-preset", "fast", str(dst)], check=False)
-        if dst.exists():
-            tmp.unlink()
-            return dst
-    tmp.rename(dst)
-    return dst
+@functools.lru_cache(maxsize=None)
+def pick_encoder(pref: str = config.VIDEO_ENCODER) -> str:
+    """Encoder thật sự dùng được: thử encode 1 clip nhỏ với đúng tham số sẽ dùng (h264_nvenc có trong
+    bản build ffmpeg chưa chắc chạy được: cần GPU NVIDIA + driver có libnvidia-encode). Kết quả được cache."""
+    if pref == "mp4v" or not shutil.which("ffmpeg"):
+        return "mp4v"
+    for enc in (["h264_nvenc", "libx264"] if pref == "auto" else [pref]):
+        cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=black:s=256x144:r=25:d=0.2",
+               *config.VIDEO_ENCODER_ARGS[enc], "-pix_fmt", "yuv420p", "-f", "null", "-"]
+        try:
+            if subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30).returncode == 0:
+                return enc
+        except subprocess.TimeoutExpired:
+            pass
+    print(f"[video] ffmpeg không encode được bằng {pref} -> ghi mp4v (trình duyệt không xem được)")
+    return "mp4v"
+
+
+class VideoSink:
+    """Ghi frame BGR thẳng vào ffmpeg qua stdin -> H.264 trong 1 lần encode.
+
+    Trước đây: cv2 ghi mp4v ra file tạm, rồi ffmpeg giải mã lại + encode libx264 (2 lần encode, tuần tự).
+    Giờ ffmpeg là process riêng nên encode chạy song song với vòng vẽ của Python. Không có ffmpeg -> mp4v (cv2).
+    """
+
+    def __init__(self, dst: Path, fps: float, size, pref: str = config.VIDEO_ENCODER):
+        self.dst, self.size = Path(dst), tuple(int(v) for v in size)
+        self.encoder = pick_encoder(pref)
+        self.proc = self.writer = None
+        if self.encoder == "mp4v":
+            self.writer = cv2.VideoWriter(str(self.dst), cv2.VideoWriter_fourcc(*"mp4v"), fps, self.size)
+            return
+        w, h = self.size
+        pad = ["-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2"] if w % 2 or h % 2 else []   # yuv420p cần cạnh chẵn
+        cmd = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+               "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{w}x{h}", "-r", f"{fps}", "-i", "-",
+               *pad, *config.VIDEO_ENCODER_ARGS[self.encoder], "-pix_fmt", "yuv420p", "-movflags", "+faststart",
+               str(self.dst)]
+        self._err = tempfile.TemporaryFile()           # stderr ra file: không bao giờ nghẽn pipe
+        self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=self._err)
+
+    def write(self, frame: np.ndarray):
+        if self.writer is not None:
+            self.writer.write(frame)
+            return
+        if (frame.shape[1], frame.shape[0]) != self.size or frame.dtype != np.uint8:
+            self._fail(f"frame {frame.shape} {frame.dtype} không khớp kích thước khai báo {self.size}")
+        try:
+            self.proc.stdin.write(np.ascontiguousarray(frame).data)
+        except BrokenPipeError:
+            self._fail("ffmpeg dừng giữa chừng")
+
+    def close(self) -> Path:
+        if self.writer is not None:
+            self.writer.release()
+            return self.dst
+        try:
+            self.proc.stdin.close()
+        except BrokenPipeError:
+            pass
+        if self.proc.wait() != 0:
+            self._fail(f"ffmpeg thoát với mã {self.proc.returncode}")
+        self._err.close()
+        return self.dst
+
+    def _fail(self, why: str):
+        if self.proc.poll() is None:
+            self.proc.kill()
+            self.proc.wait()
+        self._err.seek(0)
+        msg = self._err.read().decode(errors="replace").strip()[-2000:]
+        raise RuntimeError(f"Ghi video {self.dst} ({self.encoder}) lỗi: {why}\n{msg}")
 
 
 def resolve_classes(names: dict, spec) -> list:

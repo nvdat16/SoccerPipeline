@@ -139,12 +139,12 @@ def main():
     res = {"source": a.source, "start_frame": a.start_frame, "run_args": pipe_argv, "device": pipe.device,
            "machine": f"{platform.machine()} {platform.platform()}", "import_s": round(T_IMPORT, 2),
            "init_s": round(t_init, 2), "warmup_s": round(warmup, 2), "cold": cold, "warm": rows,
-           "ffmpeg": bool(run.shutil.which("ffmpeg"))}
+           "ffmpeg": bool(run.shutil.which("ffmpeg")), "encoder": run.pick_encoder(args.encoder)}
     (out / "results.json").write_text(json.dumps(res, indent=2, ensure_ascii=False))
 
     md = [f"# Benchmark: `run.py {' '.join(pipe_argv)}`", "",
           f"- Nguồn: `{a.source}` từ frame {a.start_frame}; device `{pipe.device}` ({res['machine']}); "
-          f"ffmpeg H.264: {'có' if res['ffmpeg'] else 'không (bỏ qua bước encode)'}",
+          f"encoder video: `{res['encoder']}`" + ("" if res["ffmpeg"] else " (không có ffmpeg)"),
           f"- Import thư viện: {res['import_s']} s; nạp model (init): {res['init_s']} s; "
           f"lần chạy đầu ({clips[0][0]:g} s video): {cold['wall_s']} s (warm-up GPU ~{res['warmup_s']} s)", "",
           "| Video | Frame | Xử lý (warm) | x realtime | FPS | Analyse | Tổng hợp/nối | Render | 1 lần `run.py` (import+init+xử lý) |",
