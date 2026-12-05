@@ -8,6 +8,7 @@ theo IoU):
   thừa       = box dự đoán không ghép được với box gốc nào ở IoU >= 0.5.
 Chia theo chiều cao box gốc: W < 120 px, M 120-250, CU >= 250 (box xa < 40 px tách riêng vì hay lệch nhất).
 Toàn run: tốc độ, số track, % detection có số áo, số track có số áo.
+--all-frames: so trên MỌI frame (vd. detector TensorRT FP16 so với PyTorch, cùng --det-every).
 """
 import argparse
 import csv
@@ -59,13 +60,14 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("base")
     ap.add_argument("runs", nargs="+")
+    ap.add_argument("--all-frames", action="store_true", help="so trên mọi frame thay vì chỉ frame dự đoán")
     a = ap.parse_args()
     b_rows, base, b_meta, b_tim = load(a.base)
     print(f"gốc  {Path(a.base).parent.name}: {summary(b_rows, b_meta, b_tim)}")
     for run in a.runs:
         rows, test, meta, tim = load(run)
-        pf = meta.get("pred_frames", [])
-        print(f"\n{Path(run).parent.name}: {summary(rows, meta, tim)} | frame dự đoán {len(pf)}")
+        pf = sorted(set(base) | set(test)) if a.all_frames else meta.get("pred_frames", [])
+        print(f"\n{Path(run).parent.name}: {summary(rows, meta, tim)} | frame so sánh {len(pf)}")
         st = defaultdict(lambda: [0, 0, 0.0, 0])            # size -> [n gốc, hit@0.5, tổng IoU ghép, n ghép]
         extra = n_pred = 0
         for f in pf:

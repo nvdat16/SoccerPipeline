@@ -123,8 +123,10 @@ PITCH_SIZE = (105.0, 68.0)              # dài x rộng (m). Anfield 101x68, Old
 PITCH_IMGSZ = 640                       # model pitch được train ở 640
 PITCH_DET_CONF = 0.3
 PITCH_KPT_CONF = 0.5                    # chỉ dùng điểm mốc có conf >= ngưỡng này
-PITCH_EVERY = {"pnlcalib": 5,           # chạy calibration mỗi N frame; giữa các lần nối bằng optical flow
+PITCH_EVERY = {"pnlcalib": 10,          # chạy calibration mỗi N frame; giữa các lần nối bằng optical flow
                "roboflow": 1}           # (PnLCalib: 2 HRNet-w48 ~0.8 s/frame trên M1, nhanh hơn nhiều trên T4)
+# pnlcalib 5 -> 10 (2026-12-05, 3000 frame 1_720p phút 5-8): 1.5x nhanh hơn, vị trí lệch so với 5: trung vị 0.07 m,
+# p90 0.29 m, 99.3% < 1 m, độ phủ 99.5%. 15: 1.8x nhưng mất ~3% vị trí (tools/pitch_every_eval.py).
 PITCH_RANSAC_M = 1.0                    # ngưỡng inlier RANSAC (mét trên sân)
 PITCH_MAX_REPROJ_M = 1.0                # lỗi reprojection trung vị tối đa để tin homography
 PITCH_MAX_JUMP_M = 5.0                  # H mới lệch H dự đoán > N mét -> coi là sai (trong cùng shot)
