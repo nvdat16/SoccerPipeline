@@ -27,3 +27,9 @@ experiments/**/runs/
 
 # clip cắt từ video để thử nghiệm (vài trăm MB)
 clips/
+
+# thí nghiệm, báo cáo, dữ liệu gán nhãn mới: chỉ giữ local (file đã commit trước đây vẫn được track)
+experiments/
+reports/
+eval/xcut/
+pipeline.PNG
