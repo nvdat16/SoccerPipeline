@@ -31,18 +31,30 @@ from relink import load_run  # noqa: E402
 def cmd_embed(a):
     import cv2
     from pipeline.device import pick_device
-    from pipeline.reid import OSNetEmbedder
+    from pipeline.reid import make_embedder
 
     run = Path(a.run_dir)
     by_f = defaultdict(list)
     with open(run / "detections.csv") as f:
-        for r in csv.DictReader(f):
-            fr = int(r["frame"])
-            box = [int(float(r[k])) for k in ("x1", "y1", "x2", "y2")]
-            if fr % a.stride == 0 and r["class"] in a.classes and box[3] - box[1] >= config.REID_MIN_BOX_HEIGHT:
-                by_f[fr].append((int(r["track_id"]), box))
+        rows = list(csv.DictReader(f))
+    keep = None
+    if a.near_cuts:                                   # chỉ frame trong N giây đầu / cuối mỗi shot (đủ cho --xcut)
+        import json
+        fps = json.loads((run / "tracks.json").read_text()).get("fps", 25.0)
+        lo, hi = {}, {}
+        for r in rows:
+            k, fr = int(r["shot_id"]), int(r["frame"])
+            lo[k], hi[k] = min(lo.get(k, fr), fr), max(hi.get(k, fr), fr)
+        w = a.near_cuts * fps
+        keep = lambda fr, k: fr - lo[k] <= w or hi[k] - fr <= w  # noqa: E731
+    for r in rows:
+        fr = int(r["frame"])
+        box = [int(float(r[k])) for k in ("x1", "y1", "x2", "y2")]
+        if fr % a.stride == 0 and r["class"] in a.classes and box[3] - box[1] >= config.REID_MIN_BOX_HEIGHT \
+                and (keep is None or keep(fr, int(r["shot_id"]))):
+            by_f[fr].append((int(r["track_id"]), box))
     dev = pick_device(a.device) if a.device else pick_device()
-    models = [(Path(w), OSNetEmbedder(w, dev)) for w in a.weights]
+    models = [(Path(w), make_embedder(w, dev)) for w in a.weights]
     out = {w: ([], [], []) for w, _ in models}
     cap = cv2.VideoCapture(a.video)
     for _ in range(a.offset):
@@ -64,7 +76,7 @@ def cmd_embed(a):
         if fr % 250 == 0:
             print(f"  frame {fr}/{last}", flush=True)
     for wp, (fs, ts, es) in out.items():
-        p = run / f"emb_{wp.stem}.npz"
+        p = run / f"emb_{wp.stem}{a.tag}.npz"
         np.savez_compressed(p, frame=np.array(fs, np.int32), track=np.array(ts, np.int32), emb=np.stack(es))
         print(f"-> {p} ({len(fs)} embedding)")
 
@@ -152,6 +164,8 @@ def main():
     e.add_argument("--stride", type=int, default=config.FRAME_STRIDE)
     e.add_argument("--classes", nargs="+", default=["player", "goalkeeper"])
     e.add_argument("--device", default=None)
+    e.add_argument("--near-cuts", type=float, default=0, help="chỉ tính embedding trong N giây đầu / cuối mỗi shot")
+    e.add_argument("--tag", default="", help="hậu tố tên file .npz")
     p = sub.add_parser("probe")
     p.add_argument("run_dir")
     p.add_argument("--emb", nargs="+", required=True)

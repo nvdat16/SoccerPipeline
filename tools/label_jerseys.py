@@ -10,6 +10,7 @@ Chọn track (seed cố định, track >= --min-frames detection, chỉ player/g
   ~40% track box to (>= --big-h px) mà pipeline KHÔNG gán số -> đo bỏ sót;
   ~20% ngẫu nhiên trong các track còn lại (thường ở xa).
 Mỗi track lấy --crops crop: chia track thành các khoảng thời gian bằng nhau, mỗi khoảng lấy frame có box to nhất.
+`--tracks FILE` thay cách chọn trên bằng danh sách cho sẵn (tools/xcut_pairs.py select).
 Trang KHÔNG hiện số pipeline đọc được (gán nhãn mù, tránh bị dẫn dắt).
 
 Nhãn mỗi track: status = number (+ visible: số có nhìn thấy trên ảnh không) | unknown (không xác định được) |
@@ -109,7 +110,12 @@ def prepare(a):
     if not Path(video).exists():
         sys.exit(f"Không thấy video {video} -> truyền --video")
     tracks = load_tracks(run_dir)
-    picked, pools = pick_tracks(tracks, a.n, a.min_frames, a.big_h, a.seed)
+    if a.tracks:                                 # danh sách chỉ định sẵn (vd. tools/xcut_pairs.py select)
+        want = json.loads(Path(a.tracks).read_text())
+        picked = [(int(w["track_id"]), w.get("stratum", "given")) for w in want if int(w["track_id"]) in tracks]
+        pools = {"given": len(want), "missing": len(want) - len(picked)}
+    else:
+        picked, pools = pick_tracks(tracks, a.n, a.min_frames, a.big_h, a.seed)
     print(f"[prepare] {len(tracks)} track người | ứng viên: {pools} | chọn {len(picked)}")
 
     items, need = [], defaultdict(list)          # frame -> [(item idx, crop idx, box)]
@@ -148,7 +154,7 @@ def prepare(a):
         it["crops"] = [c for c in it["crops"] if c.get("file")]
     manifest = {"run": str(run_dir), "video": str(Path(video).resolve()), "fps": fps, "seed": a.seed,
                 "created": time.strftime("%Y-%m-%d %H:%M"), "params": {k: getattr(a, k) for k in
-                ("n", "crops", "min_frames", "big_h", "crop_h")}, "pools": pools, "items": items}
+                ("n", "crops", "min_frames", "big_h", "crop_h", "tracks")}, "pools": pools, "items": items}
     (out / "manifest.json").write_text(json.dumps(manifest, indent=1, ensure_ascii=False))
     print(f"[prepare] {done} crop trong {time.time() - t0:.0f}s -> {out}/manifest.json")
     print(f"           tiếp theo: python tools/label_jerseys.py serve {out}")
@@ -264,6 +270,7 @@ def main():
     p.add_argument("--big-h", type=int, default=120, help="box cao >= N px = 'to' (đáng lẽ đọc được)")
     p.add_argument("--crop-h", type=int, default=260, help="chiều cao crop lưu ra (px)")
     p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--tracks", help="file JSON [{track_id, stratum}] -> gán nhãn đúng các track này (bỏ qua --n/--seed)")
     s = sub.add_parser("serve", help="mở trang gán nhãn")
     s.add_argument("dir")
     s.add_argument("--host", default="127.0.0.1")

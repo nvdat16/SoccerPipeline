@@ -78,6 +78,13 @@ TILE_MAX_H = 60                         # chỉ lấy box từ tile thấp hơn 
 TILE_IOS = 0.5                          # box tile trùng box đã có (giao / box nhỏ hơn >= N) -> bỏ
 
 # ---------------------------------------------------------------- jersey recognition
+# --det-every N: detector + tracker chỉ chạy mỗi N frame (và ở frame cắt cảnh); frame ở giữa bbox dự đoán bằng
+# pipeline/propagate.py ('kalman' | 'flow'), không đọc số áo ở frame dự đoán.
+DET_EVERY = 1
+DET_PROPAGATE = "flow"                  # flow tốt hơn kalman ở mọi N (experiments/det_every_2026-12-04)
+# --async-ocr: đọc số áo trên luồng riêng (pipeline/async_ocr.py), detect + track không chờ OCR; kết quả giống chạy tuần tự
+ASYNC_OCR = False
+OCR_QUEUE = 16                          # số frame tối đa chờ OCR
 FRAME_STRIDE = 2                        # chỉ đọc số áo mỗi N frame (tracking vẫn chạy mọi frame)
 MIN_BOX_HEIGHT = 60                     # bỏ cầu thủ quá nhỏ (px)
 LEGIBILITY_THRESHOLD = 0.5
@@ -209,6 +216,9 @@ XCUT_MAX_SHIFT_M = 12.0
 XCUT_ACCEPT = 1.0                       # nối cặp có chi phí (khoảng cách / bán kính) < N
 XCUT_AMBIGUITY = 0.3                    # bỏ cặp mà phương án không có nó chỉ kém < N
 XCUT_MIN_WIDE = 0.5                     # shot rộng = >= N detection có vị trí trên sân
+XCUT_W_APP = 0.0                        # >0: cộng ngoại hình re-ID vào chi phí nối qua cắt cảnh (cần embedding,
+                                        # vd PRTReID); chi phí += W * (khoảng cách cosine - trung vị của lần cắt)
+XCUT_APP_FRAMES = 20                    # embedding trung bình N frame cuối A / đầu B
 
 BALL = False
 BALL_MODEL = "yolo26s-soccer.pt"        # model cũ: bắt bóng ở 38-43% frame (conf>=0.3) so với 32-33% của best.pt

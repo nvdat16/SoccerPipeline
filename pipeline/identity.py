@@ -140,6 +140,8 @@ class IdentityLinker:
         self.xcut_accept = getattr(cfg, "XCUT_ACCEPT", 1.0)
         self.xcut_ambig = getattr(cfg, "XCUT_AMBIGUITY", 0.3)
         self.xcut_min_wide = getattr(cfg, "XCUT_MIN_WIDE", 0.5)
+        self.xcut_w_app = getattr(cfg, "XCUT_W_APP", 0.0)
+        self.xcut_app_frames = getattr(cfg, "XCUT_APP_FRAMES", 20)
         self.xcut_links = []
         self.xcut_info = []
 
@@ -467,6 +469,7 @@ class IdentityLinker:
         edge = self.xcut_edge * self.fps
         pairs = []
         self.xcut_info = []
+        self.xcut_cands = []
         for (s1, _, e1), (s2, b2, _) in zip(wide, wide[1:]):
             gap = (b2 - e1) / self.fps
             if gap > self.xcut_max_gap or gap <= 0:
@@ -515,20 +518,38 @@ class IdentityLinker:
                            if compatible(a, b) and np.linalg.norm(pa + t - pb) < 2.0]
                     T = np.median(np.asarray(res), 0) if res else t
             r = min(self.xcut_r0 + self.xcut_spread * gap, self.xcut_r_max)
-            n = 0
+            cand = []
             for a, pa in A:
                 for b, pb in B:
                     if not compatible(a, b):
                         continue
                     d = float(np.linalg.norm(pa + T - pb))
-                    if d > r:
-                        continue
-                    na = chain_num(a.idx)
-                    same = na > 0 and na == chain_num(b.idx)
-                    cost = d / r - (0.5 if same else 0.0)
-                    pairs.append((cost, a.idx, b.idx, same))
-                    self._geo[(a.idx, b.idx)] = (round(gap, 2), round(d, 1), round(r, 1), None, None, False)
-                    n += 1
+                    if d <= r:
+                        cand.append((a, b, d))
+            # ngoại hình (XCUT_W_APP > 0, cần emb): khoảng cách cosine giữa embedding cuối A và đầu B, trừ trung vị của
+            # các cặp ứng viên trong cùng lần cắt (thang khoảng cách mỗi model / mỗi góc máy khác nhau) -> cộng vào chi phí
+            app = {}
+            if self.xcut_w_app > 0 and self.emb is not None and cand:
+                k = self.xcut_app_frames
+                ea = {a.idx: self._app(a.tid, a.frames[-k:]) for a, _, _ in cand}
+                eb = {b.idx: self._app(b.tid, b.frames[:k]) for _, b, _ in cand}
+                for a, b, _ in cand:
+                    if ea[a.idx] is not None and eb[b.idx] is not None:
+                        app[(a.idx, b.idx)] = 1 - float(ea[a.idx] @ eb[b.idx])
+            ref = float(np.median(list(app.values()))) if app else 0.0
+            n = 0
+            for a, b, d in cand:
+                na = chain_num(a.idx)
+                same = na > 0 and na == chain_num(b.idx)
+                da = app.get((a.idx, b.idx))
+                cost = d / r - (0.5 if same else 0.0) + (self.xcut_w_app * (da - ref) if da is not None else 0.0)
+                pairs.append((cost, a.idx, b.idx, same))
+                self._geo[(a.idx, b.idx)] = (round(gap, 2), round(d, 1), round(r, 1),
+                                             None if da is None else round(da, 3), None, False)
+                self.xcut_cands.append({"cut": [s1, s2], "from_track": a.tid, "to_track": b.tid, "geo": round(d / r, 3),
+                                        "same_number": bool(same), "app": None if da is None else round(da, 4),
+                                        "app_ref": round(ref, 4), "cost": round(cost, 3)})
+                n += 1
             self.xcut_info.append({"from_shot": s1, "to_shot": s2, "end_frame": int(e1), "start_frame": int(b2),
                                    "gap_s": round(gap, 2), "n_end": len(A), "n_start": len(B),
                                    "shift_m": [round(float(v), 1) for v in T], "shift_votes": [score0, score],

@@ -81,6 +81,8 @@ def main():
     ap.add_argument("--replays", default=None,
                     help="replays.json (tools/replay_flags.py): shot nằm phần lớn trong replay không dùng để nối qua cắt cảnh")
     ap.add_argument("--emb", default=None, help="file .npz embedding re-ID (tools/reid_bench.py embed) -> linker dùng re-ID")
+    ap.add_argument("--hide-numbers", action="store_true",
+                    help="linker không thấy số áo đọc được (đo khả năng nối thuần vị trí / ngoại hình, chấm bằng số áo thật)")
     a = ap.parse_args()
 
     run = Path(a.run_dir)
@@ -122,7 +124,7 @@ def main():
             in_rep[k] += any(lo <= f <= hi for lo, hi in rr)
         skip = {k for k in tot if in_rep[k] > 0.5 * tot[k]}
         print(f"replay: {len(rr)} đoạn -> bỏ {len(skip)} shot khi nối qua cắt cảnh: {sorted(skip)}")
-    ident, players, stats = linker.run(d["dets"], d["positions"], d["team_of"], d["roles"], reads, emb=emb,
+    ident, players, stats = linker.run(d["dets"], d["positions"], d["team_of"], d["roles"], [] if a.hide_numbers else reads, emb=emb,
                                        bridges=br, shot_of=shot_of, skip_shots=skip)
 
     def patch(rows, header, path):
@@ -142,12 +144,13 @@ def main():
         w = csv.writer(f)
         w.writerow(["frame", "track_id", "label", "prob"])
         w.writerows(reads)
-    meta = {**meta, "link": stats, "players": players, "relink": {"enc_split": a.enc_split, "set": a.set, "emb": a.emb, "ball": a.ball}}
+    meta = {**meta, "link": stats, "players": players, "relink": {"enc_split": a.enc_split, "set": a.set, "emb": a.emb, "ball": a.ball, "hide_numbers": a.hide_numbers}}
     (out / "tracks.json").write_text(json.dumps(meta, indent=2))
     (out / "links.json").write_text(json.dumps(linker.links, indent=1))
     if linker.xcut:
         (out / "xcut_links.json").write_text(json.dumps({"transitions": stats["xcut_transitions"],
-                                                         "links": linker.xcut_links}, indent=1))
+                                                         "links": linker.xcut_links,
+                                                         "candidates": getattr(linker, "xcut_cands", [])}, indent=1))
     if a.ball:
         (out / "ball_links.json").write_text(json.dumps(linker.ball_links, indent=1))
 

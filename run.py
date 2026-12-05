@@ -41,6 +41,8 @@ from pipeline.legibility import LegibilityModel
 from pipeline.minimap import MinimapRenderer, draw_debug, overlay, smooth_positions
 from pipeline.pitch import PitchCalibrator, PitchConfig, project
 from pipeline.profiler import StepTimer
+from pipeline.async_ocr import OcrWorker
+from pipeline.propagate import BoxPropagator
 from pipeline.shots import ShotDetector
 from pipeline.str_recognizer import JerseyNumberRecognizer
 from pipeline.tiling import OwnTracker, tiled_detect
@@ -90,6 +92,16 @@ def parse_args(argv=None):
     ap.add_argument("--max-reads", type=int, default=config.MAX_READS_PER_TRACK)
     ap.add_argument("--sum-th", type=float, default=config.SUM_THRESHOLD)
     ap.add_argument("--max-frames", type=int, default=0, help="0 = toàn bộ video")
+    ap.add_argument("--det-every", "--phi", dest="det_every", type=int, default=config.DET_EVERY,
+                    help="chạy detector + tracker mỗi N frame (luôn chạy ở frame cắt cảnh); frame ở giữa: bbox dự đoán "
+                         "theo --propagate, không đọc số áo. 1 = mọi frame")
+    ap.add_argument("--async-ocr", action=argparse.BooleanOptionalAction, default=config.ASYNC_OCR,
+                    help="đọc số áo (legibility + pose + PARSeq) trên luồng riêng, detect + track không phải chờ")
+    ap.add_argument("--ocr-queue", type=int, default=config.OCR_QUEUE,
+                    help="số frame tối đa chờ trong hàng đợi OCR (đầy -> luồng detect chờ)")
+    ap.add_argument("--propagate", choices=["kalman", "flow"], default=config.DET_PROPAGATE,
+                    help="dự đoán bbox giữa 2 lần detect: kalman = trạng thái Kalman của tracker (vị trí + vận tốc); "
+                         "flow = optical flow (Lucas-Kanade) trong từng box, bắt được cả camera lia")
     ap.add_argument("--device", default="auto", help="auto | cuda | mps | cpu")
     ap.add_argument("--no-video", action="store_true", help="không render video kết quả")
     ap.add_argument("--encoder", choices=["auto", "h264_nvenc", "libx264", "mp4v"], default=config.VIDEO_ENCODER,
@@ -271,6 +283,12 @@ class PlayerJerseyPipeline:
         geo["tile_extra"] = 0
         geo["dedup"] = dedup
         geo["ball"] = {}                                   # frame -> (cx, cy, w, conf)
+        K = max(1, a.det_every)
+        geo["pred_frames"] = []                            # frame có bbox dự đoán (không chạy detector)
+        prop = BoxPropagator(a.propagate) if K > 1 else None
+        ocr = (OcrWorker(lambda job: self._read_numbers(job, prof, voter, read_log, stats, crops_dir),
+                         a.ocr_queue, self.device) if a.async_ocr else None)
+        last_key = 0
 
         for idx, frame in tqdm(timed_frames(frames, prof), total=total, desc="analyse"):
             is_cut = False
@@ -287,55 +305,67 @@ class PlayerJerseyPipeline:
                             reset_tracker(detector)
                         id_offset = max_id
             tile_ms = 0.0
-            with prof("2. detect+track", n_items=1):
-                t0 = time.perf_counter()
-                if own is None:
-                    r = detector.track(frame, persist=True, tracker=a.tracker, **yolo_kw)[0]
+            is_key = prop is None or is_cut or idx == 0 or (idx - shot_start) % K == 0
+            if not is_key:
+                with prof("2p. propagate bbox", n_items=1):
+                    trk = own.tracker if own is not None else (getattr(detector.predictor, "trackers", None) or [None])[0]
+                    boxes, ids, confs, clss = prop.step(frame, trk, (idx - last_key) / K, id_offset)
+                kpts = None
+                geo["pred_frames"].append(idx)
+            if is_key:
+                with prof("2. detect+track", n_items=1):
+                    t0 = time.perf_counter()
+                    if own is None:
+                        r = detector.track(frame, persist=True, tracker=a.tracker, **yolo_kw)[0]
+                    else:
+                        r = detector.predict(frame, **yolo_kw)[0]
+                        full = ((r.boxes.xyxy.cpu().numpy(), r.boxes.conf.cpu().numpy(), r.boxes.cls.cpu().numpy())
+                                if r.boxes is not None else (np.zeros((0, 4)), np.zeros(0), np.zeros(0)))
+                        t1 = time.perf_counter()
+                        tb, tc, tk, n_extra = tiled_detect(
+                            detector, frame, None, a.conf, a.classes, self.device, grid=config.TILE_GRID,
+                            overlap=config.TILE_OVERLAP, region=config.TILE_REGION, full=full, ios_th=config.TILE_IOS,
+                            max_h=config.TILE_MAX_H, upscale=config.TILE_UPSCALE)
+                        tile_ms = (time.perf_counter() - t1) * 1000
+                        geo["tile_extra"] += n_extra
+                        tracks_arr = own.update(tb, tc, tk, frame)
+                    total_ms = (time.perf_counter() - t0) * 1000
+                sp = r.speed  # ms, ultralytics tự đo
+                prof.add("   ├ yolo preprocess", sp.get("preprocess", 0))
+                prof.add("   ├ yolo inference", sp.get("inference", 0))
+                prof.add("   ├ yolo postprocess", sp.get("postprocess", 0))
+                if own is not None:
+                    prof.add("   ├ tile detect", tile_ms)
+                prof.add("   └ tracker", max(0.0, total_ms - tile_ms - sum(sp.get(k, 0) for k in
+                                                                         ("preprocess", "inference", "postprocess"))))
+                if own is not None:
+                    if len(tracks_arr):
+                        boxes = tracks_arr[:, :4].astype(np.float32)
+                        ids = tracks_arr[:, 4].astype(int) + id_offset
+                        confs = tracks_arr[:, 5].astype(np.float32)
+                        clss = tracks_arr[:, 6].astype(int)
+                        max_id = max(max_id, int(ids.max()))
+                    else:
+                        boxes, ids, confs, clss = np.zeros((0, 4)), np.zeros(0, int), np.zeros(0), np.zeros(0, int)
+                    kpts = None
+                elif r.boxes is not None and r.boxes.id is not None:
+                    boxes = r.boxes.xyxy.cpu().numpy()
+                    ids = r.boxes.id.int().cpu().numpy() + id_offset
+                    confs = r.boxes.conf.cpu().numpy()
+                    clss = r.boxes.cls.int().cpu().numpy()
+                    kpts = r.keypoints.data.cpu().numpy() if self.det_is_pose and r.keypoints is not None else None
+                    max_id = max(max_id, int(ids.max()))
                 else:
-                    r = detector.predict(frame, **yolo_kw)[0]
-                    full = ((r.boxes.xyxy.cpu().numpy(), r.boxes.conf.cpu().numpy(), r.boxes.cls.cpu().numpy())
-                            if r.boxes is not None else (np.zeros((0, 4)), np.zeros(0), np.zeros(0)))
-                    t1 = time.perf_counter()
-                    tb, tc, tk, n_extra = tiled_detect(
-                        detector, frame, None, a.conf, a.classes, self.device, grid=config.TILE_GRID,
-                        overlap=config.TILE_OVERLAP, region=config.TILE_REGION, full=full, ios_th=config.TILE_IOS,
-                        max_h=config.TILE_MAX_H, upscale=config.TILE_UPSCALE)
-                    tile_ms = (time.perf_counter() - t1) * 1000
-                    geo["tile_extra"] += n_extra
-                    tracks_arr = own.update(tb, tc, tk, frame)
-                total_ms = (time.perf_counter() - t0) * 1000
+                    boxes, ids, confs, clss, kpts = np.zeros((0, 4)), np.zeros(0, int), np.zeros(0), np.zeros(0, int), None
+                last_key = idx
+                if prop is not None:
+                    prop.keyframe(frame, boxes, ids, confs, clss)
+
             if self.ball is not None:
                 with prof("2c. ball detect", n_items=1):
                     bl = self.ball(frame)
                 if bl is not None:
                     geo["ball"][idx] = bl
-            sp = r.speed  # ms, ultralytics tự đo
-            prof.add("   ├ yolo preprocess", sp.get("preprocess", 0))
-            prof.add("   ├ yolo inference", sp.get("inference", 0))
-            prof.add("   ├ yolo postprocess", sp.get("postprocess", 0))
-            if own is not None:
-                prof.add("   ├ tile detect", tile_ms)
-            prof.add("   └ tracker", max(0.0, total_ms - tile_ms - sum(sp.get(k, 0) for k in
-                                                                     ("preprocess", "inference", "postprocess"))))
-            if own is not None:
-                if len(tracks_arr):
-                    boxes = tracks_arr[:, :4].astype(np.float32)
-                    ids = tracks_arr[:, 4].astype(int) + id_offset
-                    confs = tracks_arr[:, 5].astype(np.float32)
-                    clss = tracks_arr[:, 6].astype(int)
-                    max_id = max(max_id, int(ids.max()))
-                else:
-                    boxes, ids, confs, clss = np.zeros((0, 4)), np.zeros(0, int), np.zeros(0), np.zeros(0, int)
-                kpts = None
-            elif r.boxes is not None and r.boxes.id is not None:
-                boxes = r.boxes.xyxy.cpu().numpy()
-                ids = r.boxes.id.int().cpu().numpy() + id_offset
-                confs = r.boxes.conf.cpu().numpy()
-                clss = r.boxes.cls.int().cpu().numpy()
-                kpts = r.keypoints.data.cpu().numpy() if self.det_is_pose and r.keypoints is not None else None
-                max_id = max(max_id, int(ids.max()))
-            else:
-                boxes, ids, confs, clss, kpts = np.zeros((0, 4)), np.zeros(0, int), np.zeros(0), np.zeros(0, int), None
 
             # --- minimap: homography ảnh -> sân, chiếu chân cầu thủ (mọi frame, kể cả không có cầu thủ)
             pos, status = [None] * len(boxes), ""
@@ -365,7 +395,8 @@ class PlayerJerseyPipeline:
                                   None if p is None else round(float(p[1]), 2), status))
                 span.setdefault(int(t), [idx, idx])[1] = idx
 
-            if not len(boxes) or idx % a.stride:
+            # đọc số áo: mỗi --stride frame; với --det-every > 1 chỉ ở frame có detect (bbox dự đoán kém chính xác hơn)
+            if not len(boxes) or (idx % a.stride if prop is None else not is_key):
                 continue
 
             # --- mẫu màu áo để chia đội (mọi cầu thủ đủ lớn, không phụ thuộc legibility)
@@ -389,88 +420,105 @@ class PlayerJerseyPipeline:
                         for i, e in zip(sel, self.reid(crops)):
                             geo["emb"][(idx, int(ids[i]))] = e
 
-            # --- chọn cầu thủ cần đọc số ở frame này
-            cand = [i for i, (b, t) in enumerate(zip(boxes, ids))
-                    if b[3] - b[1] >= a.min_box_height and stats[int(t)]["attempts"] < a.max_reads
-                    and int(clss[i]) in self.read_classes]
-            if not cand:
-                continue
-            # box lớn bỏ qua legibility (ngoài phân phối SoccerNet), lọc sau bằng prob của PARSeq
-            bypass = {i for i in cand if a.leg_bypass_h > 0 and boxes[i][3] - boxes[i][1] >= a.leg_bypass_h}
-            to_check = [i for i in cand if i not in bypass]
-            if a.no_legibility or not to_check:
-                leg_prob = np.ones(len(to_check))
+            # --- đọc số áo: cùng luồng, hoặc đẩy sang luồng OCR (--async-ocr) để detect + track không phải chờ
+            job = (idx, frame, boxes, ids, clss, kpts)
+            if ocr is None:
+                self._read_numbers(job, prof, voter, read_log, stats, crops_dir)
             else:
-                with prof("3. legibility", n_items=len(to_check)):
-                    player_crops = [frame[int(boxes[i][1]):int(boxes[i][3]), int(boxes[i][0]):int(boxes[i][2])]
-                                    for i in to_check]
-                    leg_prob = self.legibility.predict(player_crops)
+                with prof("2q. chờ hàng đợi OCR", n_items=1):
+                    ocr.submit(job)
 
-            legible = [i for i, p in zip(to_check, leg_prob) if p > a.legibility_th] + sorted(bypass)
-            for i in cand:
-                stats[int(ids[i])]["attempts"] += 1
-            if not legible:
-                continue
-
-            # --- keypoints -> crop thân áo
-            bbox_mode = a.torso_mode == "bbox"
-            hybrid = a.torso_mode == "hybrid"
-            use_pose = {i for i in legible if not bbox_mode and (not hybrid or boxes[i][3] - boxes[i][1] >= a.torso_pose_min_h
-                                                                  or touches_bottom(boxes[i], frame.shape))}
-            p_boxes, p_kpts = np.zeros((0, 4)), None
-            if kpts is None and use_pose:
-                with prof("4. pose (model riêng)", n_items=1):
-                    pr = self.pose(frame, imgsz=config.POSE_IMGSZ if hybrid else a.imgsz, device=self.device,
-                                   verbose=False)[0]
-                    p_boxes = pr.boxes.xyxy.cpu().numpy() if pr.boxes is not None else np.zeros((0, 4))
-                    p_kpts = pr.keypoints.data.cpu().numpy() if pr.keypoints is not None else None
-            torso_crops, owners = [], []
-            t_crop = time.perf_counter()
-            for i in legible:
-                tid = int(ids[i])
-                stats[tid]["legible"] += 1
-                if i not in use_pose:
-                    tb = torso_from_bbox(boxes[i], frame.shape, a.torso_ratio)
-                else:
-                    if kpts is not None:
-                        k = kpts[i]
-                    else:
-                        j = match_pose_to_box(boxes[i], p_boxes)
-                        k = p_kpts[j] if j >= 0 and p_kpts is not None else None
-                    if hybrid:
-                        tb = torso_box_closeup(k, boxes[i], frame.shape, a.kpt_conf, config.TORSO_PADDING)
-                        if tb is None and not touches_bottom(boxes[i], frame.shape):
-                            tb = torso_from_bbox(boxes[i], frame.shape, a.torso_ratio)   # box nguyên vẹn: vẫn ổn
-                    else:
-                        tb = torso_box(k, frame.shape, a.kpt_conf, config.TORSO_PADDING)
-                if tb is None:
-                    stats[tid]["no_pose"] += 1
-                    continue
-                x1, y1, x2, y2 = tb
-                torso_crops.append(frame[y1:y2, x1:x2])
-                owners.append((tid, i in bypass))
-            prof.add("5. torso crop", (time.perf_counter() - t_crop) * 1000, n_items=len(legible))
-
-            # --- PARSeq đọc số
-            if not torso_crops:
-                continue
-            with prof("6. STR (PARSeq)", n_items=len(torso_crops)):
-                preds = self.recognizer.predict(torso_crops)
-            for (tid, byp), crop, (label, prob) in zip(owners, torso_crops, preds):
-                if byp:
-                    stats[tid]["bypass"] += 1
-                    if prob < a.str_min_prob:
-                        continue
-                    stats[tid]["bypass_ok"] += 1
-                voter.add(tid, label, prob)
-                read_log.append((idx, tid, label, prob))
-                if crops_dir is not None:
-                    with prof("   save crops (debug)", n_items=1):
-                        cv2.imwrite(str(crops_dir / f"t{tid:04d}_f{idx:06d}_{label or 'x'}_{prob:.2f}.jpg"), crop)
-
+        if ocr is not None:
+            with prof("2q. chờ OCR xong", n_items=1):
+                ocr.close()
         geo["shots"] = shots.shot_id + 1 if shots is not None else 1
         geo["reads"] = read_log
         return voter, frame_log, span, stats, geo, teamer
+
+    def _read_numbers(self, job, prof, voter, read_log, stats, crops_dir=None):
+        """Đọc số áo trên 1 frame: legibility -> (pose) -> crop thân áo -> PARSeq -> phiếu bầu.
+        job = (idx, frame, boxes, ids, clss, kpts). Chạy trên luồng chính, hoặc trên luồng OCR riêng (--async-ocr):
+        chỉ hàm này ghi voter / read_log / stats nên không cần khoá."""
+        a = self.args
+        idx, frame, boxes, ids, clss, kpts = job
+        # --- chọn cầu thủ cần đọc số ở frame này
+        cand = [i for i, (b, t) in enumerate(zip(boxes, ids))
+                if b[3] - b[1] >= a.min_box_height and stats[int(t)]["attempts"] < a.max_reads
+                and int(clss[i]) in self.read_classes]
+        if not cand:
+            return
+        # box lớn bỏ qua legibility (ngoài phân phối SoccerNet), lọc sau bằng prob của PARSeq
+        bypass = {i for i in cand if a.leg_bypass_h > 0 and boxes[i][3] - boxes[i][1] >= a.leg_bypass_h}
+        to_check = [i for i in cand if i not in bypass]
+        if a.no_legibility or not to_check:
+            leg_prob = np.ones(len(to_check))
+        else:
+            with prof("3. legibility", n_items=len(to_check)):
+                player_crops = [frame[int(boxes[i][1]):int(boxes[i][3]), int(boxes[i][0]):int(boxes[i][2])]
+                                for i in to_check]
+                leg_prob = self.legibility.predict(player_crops)
+
+        legible = [i for i, p in zip(to_check, leg_prob) if p > a.legibility_th] + sorted(bypass)
+        for i in cand:
+            stats[int(ids[i])]["attempts"] += 1
+        if not legible:
+            return
+
+        # --- keypoints -> crop thân áo
+        bbox_mode = a.torso_mode == "bbox"
+        hybrid = a.torso_mode == "hybrid"
+        use_pose = {i for i in legible if not bbox_mode and (not hybrid or boxes[i][3] - boxes[i][1] >= a.torso_pose_min_h
+                                                              or touches_bottom(boxes[i], frame.shape))}
+        p_boxes, p_kpts = np.zeros((0, 4)), None
+        if kpts is None and use_pose:
+            with prof("4. pose (model riêng)", n_items=1):
+                pr = self.pose(frame, imgsz=config.POSE_IMGSZ if hybrid else a.imgsz, device=self.device,
+                               verbose=False)[0]
+                p_boxes = pr.boxes.xyxy.cpu().numpy() if pr.boxes is not None else np.zeros((0, 4))
+                p_kpts = pr.keypoints.data.cpu().numpy() if pr.keypoints is not None else None
+        torso_crops, owners = [], []
+        t_crop = time.perf_counter()
+        for i in legible:
+            tid = int(ids[i])
+            stats[tid]["legible"] += 1
+            if i not in use_pose:
+                tb = torso_from_bbox(boxes[i], frame.shape, a.torso_ratio)
+            else:
+                if kpts is not None:
+                    k = kpts[i]
+                else:
+                    j = match_pose_to_box(boxes[i], p_boxes)
+                    k = p_kpts[j] if j >= 0 and p_kpts is not None else None
+                if hybrid:
+                    tb = torso_box_closeup(k, boxes[i], frame.shape, a.kpt_conf, config.TORSO_PADDING)
+                    if tb is None and not touches_bottom(boxes[i], frame.shape):
+                        tb = torso_from_bbox(boxes[i], frame.shape, a.torso_ratio)   # box nguyên vẹn: vẫn ổn
+                else:
+                    tb = torso_box(k, frame.shape, a.kpt_conf, config.TORSO_PADDING)
+            if tb is None:
+                stats[tid]["no_pose"] += 1
+                continue
+            x1, y1, x2, y2 = tb
+            torso_crops.append(frame[y1:y2, x1:x2])
+            owners.append((tid, i in bypass))
+        prof.add("5. torso crop", (time.perf_counter() - t_crop) * 1000, n_items=len(legible))
+
+        # --- PARSeq đọc số
+        if not torso_crops:
+            return
+        with prof("6. STR (PARSeq)", n_items=len(torso_crops)):
+            preds = self.recognizer.predict(torso_crops)
+        for (tid, byp), crop, (label, prob) in zip(owners, torso_crops, preds):
+            if byp:
+                stats[tid]["bypass"] += 1
+                if prob < a.str_min_prob:
+                    continue
+                stats[tid]["bypass_ok"] += 1
+            voter.add(tid, label, prob)
+            read_log.append((idx, tid, label, prob))
+            if crops_dir is not None:
+                with prof("   save crops (debug)", n_items=1):
+                    cv2.imwrite(str(crops_dir / f"t{tid:04d}_f{idx:06d}_{label or 'x'}_{prob:.2f}.jpg"), crop)
 
     def _fill_gaps(self, frame_log, geo):
         """Frame chưa có H trong shot -> lan H qua chuyển động camera (PitchCalibrator.fill_gaps), chiếu lại chân
@@ -612,7 +660,7 @@ class PlayerJerseyPipeline:
         if a.max_frames:
             total = min(total or a.max_frames, a.max_frames)
 
-        prof = StepTimer(self.device)
+        prof = StepTimer(self.device, sync=not a.async_ocr)
         t_start = time.perf_counter()
         voter, frame_log, span, stats, geo, teamer = self.analyse(read_frames(src, a.max_frames), total, prof, crops_dir)
         elapsed = time.perf_counter() - t_start
@@ -695,7 +743,9 @@ class PlayerJerseyPipeline:
         with open(out_dir / "tracks.json", "w") as f:
             json.dump({"source": str(src), "fps": fps, "frame_size": list(size), "shots": geo["shots"],
                        "minimap": mm_summary,
-                       "teams": team_info, "link": link_stats, "players": players, "tracks": tracks}, f, indent=2)
+                       "teams": team_info, "link": link_stats, "players": players, "tracks": tracks,
+                       "det_every": a.det_every, "propagate": a.propagate if a.det_every > 1 else None,
+                       "pred_frames": geo["pred_frames"]}, f, indent=2)
         if geo.get("ball"):
             with open(out_dir / "ball.csv", "w", newline="") as f:
                 w = csv.writer(f)
@@ -732,7 +782,7 @@ class PlayerJerseyPipeline:
                                     f"{p[0]:.2f}", f"{p[1]:.2f}"])
         prof.add("8. write json/csv", (time.perf_counter() - t_out) * 1000)
 
-        n_frames = len(prof.calls.get("2. detect+track", []))
+        n_frames = len(prof.calls.get("1. decode frame", [])) or len(prof.calls.get("2. detect+track", []))
         identified = {t: n for t, n in numbers.items() if n > 0}
         print(f"\n[{src.name}] {n_frames} frames, {elapsed:.1f}s ({n_frames / max(elapsed, 1e-6):.1f} fps)")
         print(f"  tracks: {len(tracks)}, có số áo: {len(identified)}")
@@ -808,6 +858,7 @@ class PlayerJerseyPipeline:
                             "str_min_prob": a.str_min_prob,
                             "imgsz": a.imgsz, "stride": a.stride, "no_legibility": a.no_legibility,
                             "minimap": a.minimap, "pitch_every": a.pitch_every if a.minimap else None,
+                            "det_every": a.det_every, "propagate": a.propagate, "async_ocr": a.async_ocr,
                             "reset_on_cut": a.reset_on_cut, "teams": a.teams, "tracker": Path(a.tracker).name,
                             "conf": a.conf, "tile": a.tile, "enc_split": a.enc_split,
                             "link_solver": a.link_solver, "reid": a.reid, "xcut": a.xcut,

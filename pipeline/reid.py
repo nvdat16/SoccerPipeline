@@ -221,3 +221,72 @@ class OSNetEmbedder:
             f = self.model(torch.from_numpy(x).permute(0, 3, 1, 2).to(self.device))
             out.append(F.normalize(f, dim=1).cpu().numpy().astype(np.float16))
         return np.concatenate(out) if out else np.zeros((0, 512), np.float16)
+
+
+class PRTReIDEmbedder:
+    """PRTReID (Somers et al. 2024, baseline SoccerNet Game State Reconstruction / TrackLab), train trên SoccerNet.
+    Chỉ giữ nhánh test 'globl' như config prtreid.yaml: HRNet-W32 (1920 kênh, không giảm chiều trước pooling)
+    -> global average pooling -> Linear+BN+ReLU (256). Weights: zenodo.org/records/10653453 (md5 9633825232bc...)."""
+    SIZE = (128, 256)
+    MEAN = OSNetEmbedder.MEAN
+    STD = OSNetEmbedder.STD
+
+    def __init__(self, weights, device, batch=64):
+        import sys
+        from pathlib import Path
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "third_party" / "prtreid"))
+        from hrnet import HighResolutionNet, get_hrnet_config
+        ck = self._load(weights)
+        sd = {k.replace("module.", "", 1): v for k, v in ck.get("state_dict", ck).items()}
+        bb = {k.split(".", 1)[1]: v for k, v in sd.items() if k.startswith("backbone_appearance_feature_extractor.")}
+        red = {k.split(".", 1)[1]: v for k, v in sd.items() if k.startswith("global_after_pooling_dim_reduce.")}
+        self.backbone = HighResolutionNet(get_hrnet_config(), enable_dim_reduction=False, dim_reduction_channels=256)
+        self.reduce = nn.Sequential(nn.Linear(1920, 256), nn.BatchNorm1d(256), nn.ReLU())
+        for name, m, s in (("backbone", self.backbone, bb), ("reduce", self.reduce, {k.replace("layers.", "", 1): v for k, v in red.items()})):
+            missing, unexpected = m.load_state_dict(s, strict=False)
+            missing = [k for k in missing if not k.startswith("cls_head.")]          # cls_head chỉ dùng khi giảm chiều trước pooling
+            unexpected = [k for k in unexpected if not k.startswith("cls_head.")]
+            if missing or unexpected:
+                raise RuntimeError(f"PRTReID {name} không khớp: thiếu {missing[:5]}, thừa {unexpected[:5]}")
+        self.device, self.batch = device, batch
+        self.backbone.eval().to(device)
+        self.reduce.eval().to(device)
+
+    @staticmethod
+    def _load(weights):
+        """Checkpoint có kèm config yacs.CfgNode (weights_only=True không nạp được). Dùng unpickler chỉ cho phép danh
+        sách class vô hại; CfgNode -> dict thường (không cần cài yacs, không chạy code tuỳ ý trong pickle)."""
+        import pickle
+        import types
+        allowed = {("collections", "OrderedDict"), ("_codecs", "encode"), ("builtins", "set"), ("__builtin__", "set"),
+                   ("numpy", "dtype"), ("numpy.core.multiarray", "scalar"), ("numpy._core.multiarray", "scalar"),
+                   ("torch._utils", "_rebuild_tensor_v2"), ("torch", "FloatStorage"), ("torch", "LongStorage")}
+
+        class Safe(pickle.Unpickler):
+            def find_class(self, module, name):
+                if (module, name) == ("yacs.config", "CfgNode"):
+                    return type("CfgNode", (dict,), {})
+                if (module, name) in allowed or (module == "numpy.dtypes" and name.endswith("DType")):
+                    return super().find_class(module, name)
+                raise pickle.UnpicklingError(f"checkpoint PRTReID: không cho phép {module}.{name}")
+
+        pm = types.SimpleNamespace(Unpickler=Safe, load=pickle.load, __name__="safe_pickle")
+        return torch.load(str(weights), map_location="cpu", weights_only=False, pickle_module=pm)
+
+    @torch.no_grad()
+    def __call__(self, crops):
+        """crops: list ảnh BGR -> np.float16 (N, 256) đã chuẩn hoá L2."""
+        out = []
+        for i in range(0, len(crops), self.batch):
+            x = np.stack([(cv2.resize(c, self.SIZE, interpolation=cv2.INTER_LINEAR)[:, :, ::-1] - self.MEAN)
+                          / self.STD for c in crops[i:i + self.batch]]).astype(np.float32)
+            f = self.backbone(torch.from_numpy(x).permute(0, 3, 1, 2).to(self.device))
+            f = self.reduce(f.mean(dim=(2, 3)))
+            out.append(F.normalize(f, dim=1).cpu().numpy().astype(np.float16))
+        return np.concatenate(out) if out else np.zeros((0, 256), np.float16)
+
+
+def make_embedder(weights, device, batch=64):
+    """Chọn embedder theo tên file weights."""
+    from pathlib import Path
+    return (PRTReIDEmbedder if "prtreid" in Path(weights).name.lower() else OSNetEmbedder)(weights, device, batch)

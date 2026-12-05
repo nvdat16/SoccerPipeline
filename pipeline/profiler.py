@@ -9,6 +9,7 @@
 Trên GPU, CUDA/MPS chạy bất đồng bộ nên phải synchronize trước khi bấm giờ,
 nếu không thời gian sẽ bị tính nhầm sang bước sau.
 """
+import threading
 import time
 from collections import defaultdict
 from contextlib import contextmanager
@@ -25,32 +26,40 @@ def _sync(device: str):
 
 
 class StepTimer:
-    def __init__(self, device: str = "cpu"):
+    def __init__(self, device: str = "cpu", sync: bool = True):
         self.device = device
+        self.sync = sync                  # False khi nhiều luồng cùng dùng GPU (--async-ocr): synchronize cả device sẽ bắt
+                                          # các luồng chờ nhau; thời gian từng bước khi đó chỉ gần đúng, wall time vẫn đúng
+        self._lock = threading.Lock()
         self.calls = defaultdict(list)    # step -> [ms mỗi lần gọi]
         self.items = defaultdict(int)     # step -> tổng số item (crop/frame) đã xử lý
         self.order = []
 
     def _register(self, step):
-        if step not in self.calls:
-            self.order.append(step)
+        with self._lock:
+            if step not in self.calls and step not in self.order:
+                self.order.append(step)
 
     @contextmanager
     def __call__(self, step: str, n_items: int = 1):
         self._register(step)
-        _sync(self.device)
+        if self.sync:
+            _sync(self.device)
         t0 = time.perf_counter()
         try:
             yield
         finally:
-            _sync(self.device)
-            self.calls[step].append((time.perf_counter() - t0) * 1000)
-            self.items[step] += n_items
+            if self.sync:
+                _sync(self.device)
+            with self._lock:
+                self.calls[step].append((time.perf_counter() - t0) * 1000)
+                self.items[step] += n_items
 
     def add(self, step: str, ms: float, n_items: int = 1):
         self._register(step)
-        self.calls[step].append(ms)
-        self.items[step] += n_items
+        with self._lock:
+            self.calls[step].append(ms)
+            self.items[step] += n_items
 
     def summary(self, n_frames: int, wall_s: float) -> dict:
         rows = {}
